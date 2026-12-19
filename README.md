@@ -167,6 +167,10 @@ TrackballPad runs entirely in **user space**: it intercepts input with `CGEventT
 
 The private gesture event formats and the macOS 27 HID approach are inspired by the public implementation of [Mac Mouse Fix](https://github.com/noah-nuebling/mac-mouse-fix). Thanks to its author and community.
 
+## ™️ Trademarks
+
+TrackballPad is an independent project. It is not affiliated with, endorsed by, or sponsored by Apple Inc. or Kensington. Apple, macOS, Magic Trackpad, Mission Control, Launchpad, Kensington, SlimBlade Pro, Expert Mouse, KensingtonWorks, Kensington Konnect, and Konductor are trademarks of their respective owners, mentioned only to describe compatibility and the gestures this project imitates.
+
 ## 📄 License
 
 [MIT License](LICENSE) © 2026 r7780120-art

@@ -167,6 +167,10 @@ TrackballPad 完全运行在**用户空间**：通过 `CGEventTap` 拦截输入�
 
 私有手势事件格式与 macOS 27 HID 适配的思路，参考了开源项目 [Mac Mouse Fix](https://github.com/noah-nuebling/mac-mouse-fix) 的公开实现，感谢其作者与社区。
 
+## ™️ 商标声明
+
+TrackballPad 是独立项目，与 Apple Inc. 和 Kensington 没有隶属、认可或赞助关系。Apple、macOS、妙控板（Magic Trackpad）、调度中心、启动台、Kensington、SlimBlade Pro、Expert Mouse、KensingtonWorks、Kensington Konnect 和 Konductor 均为其各自权利人的商标，此处仅用于说明兼容对象和本项目所模拟的手势。
+
 ## 📄 许可证
 
 [MIT License](LICENSE) © 2026 r7780120-art
