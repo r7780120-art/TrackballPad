@@ -56,7 +56,7 @@ Mirrors the Magic Trackpad: the button you hold maps to the number of fingers.
 - **Preset B · Single-button minimal** (`B_single_button`): Button 2 short press = right click, hold and roll = three-finger gestures (up = Mission Control, down = App Exposé, left/right = Spaces), hold + twist = zoom. Button 3 short press = middle click, roll up/down = Show Desktop / Launchpad. Button 4 roll left/right = Back / Forward.
 - **Preset C · Dual top-button layered** (`C_dual_top_layered`): Buttons 1 and 2 stay normal left/right click. Button 3 (usually top-left) short press = middle click, hold + roll = three-finger gestures. Button 4 (usually top-right) roll up/down = Show Desktop / Launchpad, left/right = Back / Forward, twist = zoom.
 
-Switch presets anytime from the menu bar icon › **预设方案** (Presets).
+Switch presets anytime from the menu bar icon › **Presets**.
 
 ## 🚀 Quick Start
 
@@ -78,10 +78,10 @@ The build script generates the app icon from `Resources/AppIcon.png` and applies
 
 1. On first launch macOS asks for permission. Enable **TrackballPad** in System Settings:
    - **macOS 26 and earlier**: System Settings › Privacy & Security › **Accessibility**
-   - **macOS 27**: Accessibility has moved to **Privacy & Security › Device Control and Data Access** (设备控制和数据访问)
+   - **macOS 27**: Accessibility has moved to **Privacy & Security › Device Control and Data Access**
 2. Until permission is granted the app retries every 2 seconds; no restart is needed afterwards. The menu bar shows the current permission status.
 3. Rebuilding changes the signature. If gestures suddenly stop working, toggle TrackballPad's permission **off and on again**.
-4. Open the button inspector from the menu bar (「按键编号侦测」) and press each of the 4 buttons to confirm their numbers (1 = left click, 2 = right click, 3 / 4 = the other two). If your top buttons are numbered differently, change `buttonNumber` in `config.json`.
+4. Open the **Button Inspector** from the menu bar and press each of the 4 buttons to confirm their numbers (1 = left click, 2 = right click, 3 / 4 = the other two). If your top buttons are numbered differently, change `buttonNumber` in `config.json`.
 
 > 💡 **App Exposé does nothing?** macOS needs the matching trackpad gesture enabled:
 > ```bash
@@ -95,7 +95,7 @@ The build script generates the app icon from `Resources/AppIcon.png` and applies
 ~/Library/Application Support/TrackballPad/config.json
 ```
 
-Created on first launch. Save the file and it **reloads automatically**, or use **重新加载配置** (Reload config) from the menu bar.
+Created on first launch. Save the file and it **reloads automatically**, or click **Reload Config** from the menu bar.
 
 | Key | Default | Description |
 |---|---|---|
@@ -129,7 +129,7 @@ Available actions: `none`, `passthrough`, `left_click`, `right_click`, `middle_c
 TrackballPad runs entirely in **user space**: it intercepts input with `CGEventTap` and synthesizes macOS `CGEvent`, private `IOHIDEvent`, and SkyLight gesture events to imitate a trackpad. It is **not** a kernel extension and **not** a DriverKit virtual Magic Trackpad driver. This has practical consequences:
 
 - **Some contexts are out of reach:** it does not work on the Lock Screen, the Login Window, or administrator elevation prompts, and it may not intercept buttons while macOS **Secure Input** is active (e.g. while typing in a password field).
-- **Permission required:** macOS Accessibility permission must be granted (in the macOS 27 Chinese UI this is now 「隐私与安全性 → 设备控制和数据访问」, Device Control and Data Access). Rebuilding re-signs the app ad hoc, so the permission has to be toggled **off and on again**.
+- **Permission required:** macOS Accessibility permission must be granted (on macOS 27, this is under **Privacy & Security › Device Control and Data Access**). Rebuilding re-signs the app ad hoc, so the permission has to be toggled **off and on again**.
 - **Private APIs:** `native_smooth` relies on undocumented macOS HID / DockSwipe event fields, so a future major macOS update could break smooth gestures. The built-in `shortcut_trigger` fallback mode covers that case.
 - **No real multi-touch hardware:** Force Touch and a multi-touch surface are not emulated. Look Up uses macOS's `Control + Command + D` shortcut, and two-finger double-tap Smart Zoom adds a configurable right-click disambiguation window on Button 2 (about 180 ms, set by `doubleTapIntervalMs`).
 
