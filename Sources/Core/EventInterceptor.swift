@@ -23,6 +23,31 @@ final class EventInterceptor {
     private var runLoopSource: CFRunLoopSource?
 
     var enabled = true
+    /// 通过快捷键切换启用 / 暂停后回调（参数为新的启用状态），用于同步菜单栏
+    var onToggleEnabled: ((Bool) -> Void)?
+
+    /// 切换手势启用状态；暂停时会干净地结束正在进行的手势
+    func toggleEnabled() {
+        enabled.toggle()
+        if !enabled { cancelInFlightGesture() }
+        onToggleEnabled?(enabled)
+    }
+
+    private func cancelInFlightGesture() {
+        cancelPendingTap()
+        if engine.magnifyActive { engine.endMagnify() }
+        if engine.rotateActive { engine.endRotate() }
+        if engine.dockActive { engine.endDock(cancelled: true) }
+        resetToIdle()
+        usedScroll = false
+    }
+
+    /// ⌃⌘= ：全局切换暂停 / 启用手势
+    private func isToggleShortcut(_ event: CGEvent) -> Bool {
+        guard event.getIntegerValueField(.keyboardEventKeycode) == 24 else { return false }   // kVK_ANSI_Equal
+        let mods = event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift])
+        return mods == [.maskCommand, .maskControl]
+    }
 
     // pressed 状态
     private var activeButton = 0            // 1 起算
@@ -67,6 +92,17 @@ final class EventInterceptor {
     var inspectorHandler: ((InspectorEvent) -> Void)?
     var inspectorActive = false
 
+    // MARK: 按键录制（绑定页用）
+    /// 录制中：下一个实体按键的编号会交给回调，而不会触发点击或手势
+    private(set) var isCapturingButton = false
+    private var captureCompletion: ((Int) -> Void)?
+    private var captureCancelHandler: (() -> Void)?
+    /// 判断左键按下的位置是否在本程序自己的窗口上（例如「取消」按钮），由界面提供
+    var captureShouldPassLeftClick: ((CGPoint) -> Bool)?
+    /// 已录制、等待吞掉对应“松开”事件的按键
+    private var captureSwallowUpButton: Int?
+    private var captureTimeout: DispatchWorkItem?
+
     private init() {}
 
     // MARK: - 启动 / 停止
@@ -81,6 +117,7 @@ final class EventInterceptor {
             .rightMouseDown, .rightMouseUp, .rightMouseDragged,
             .otherMouseDown, .otherMouseUp, .otherMouseDragged,
             .mouseMoved, .scrollWheel,
+            .keyDown,
         ]
         var mask: CGEventMask = 0
         for t in types { mask |= CGEventMask(1) << CGEventMask(t.rawValue) }
@@ -129,7 +166,24 @@ final class EventInterceptor {
             return pass
         }
 
+        // 全局快捷键 ⌃⌘=：在 enabled 判断之前处理，暂停后也能再次按下恢复
+        if type == .keyDown, isToggleShortcut(event) {
+            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                DispatchQueue.main.async { [weak self] in self?.toggleEnabled() }
+            }
+            return nil   // 吞掉，避免输入 “=” 或发出提示音
+        }
+
         if inspectorActive { reportToInspector(type: type, event: event) }
+
+        if isCapturingButton || captureSwallowUpButton != nil {
+            if let handled = handleCapture(type: type, event: event) {
+                switch handled {
+                case .swallow: return nil
+                case .pass(let e): return e
+                }
+            }
+        }
 
         guard enabled else { return pass }
 
@@ -144,6 +198,74 @@ final class EventInterceptor {
             return scrolled(event: event)
         default:
             return pass
+        }
+    }
+
+    // MARK: - 按键录制
+
+    /// 开始录制：下一个按下的实体按键编号（1 起算）会在主线程回调。
+    /// 左键如果点在本程序窗口内（由 captureShouldPassLeftClick 判断）则照常交给界面，不参与录制。
+    /// 按 Esc、调用 cancelButtonCapture() 或超时（20 秒）都会取消录制。
+    func beginButtonCapture(completion: @escaping (Int) -> Void, onCancel: (() -> Void)? = nil) {
+        if isCapturingButton { cancelButtonCapture() }
+        captureCompletion = completion
+        captureCancelHandler = onCancel
+        isCapturingButton = true
+        let work = DispatchWorkItem { [weak self] in self?.cancelButtonCapture() }
+        captureTimeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
+    }
+
+    func cancelButtonCapture() {
+        guard isCapturingButton else { return }
+        isCapturingButton = false
+        captureTimeout?.cancel()
+        captureTimeout = nil
+        captureCompletion = nil
+        let cancel = captureCancelHandler
+        captureCancelHandler = nil
+        cancel?()
+    }
+
+    /// 返回 nil 表示事件与录制无关，继续正常处理
+    private enum CaptureResult { case swallow, pass(Unmanaged<CGEvent>) }
+
+    private func handleCapture(type: CGEventType, event: CGEvent) -> CaptureResult? {
+        let pass = Unmanaged.passUnretained(event)
+        switch type {
+        case .keyDown:
+            guard isCapturingButton else { return nil }
+            if event.getIntegerValueField(.keyboardEventKeycode) == 53 {   // Esc
+                DispatchQueue.main.async { [weak self] in self?.cancelButtonCapture() }
+                return .swallow
+            }
+            return nil
+        case .leftMouseUp, .rightMouseUp, .otherMouseUp:
+            let n = buttonNumber(type: type, event: event)
+            if captureSwallowUpButton == n {
+                captureSwallowUpButton = nil
+                return .swallow
+            }
+            return nil
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            guard isCapturingButton else { return nil }
+            let n = buttonNumber(type: type, event: event)
+            if n == 1, captureShouldPassLeftClick?(event.location) == true {
+                return .pass(pass)
+            }
+            isCapturingButton = false
+            captureTimeout?.cancel()
+            captureTimeout = nil
+            captureCancelHandler = nil
+            captureSwallowUpButton = n
+            let done = captureCompletion
+            captureCompletion = nil
+            if pendingTap != nil { firePendingSingleTap() }
+            if state != .idle { resetToIdle() }
+            DispatchQueue.main.async { done?(n) }
+            return .swallow
+        default:
+            return nil
         }
     }
 
@@ -241,6 +363,9 @@ final class EventInterceptor {
 
         var delta = Double(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1))
         if delta == 0 { delta = Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis1)) }
+        // 有些滚环 / 扭球只产生水平滚动：垂直方向没有变化时改用水平轴
+        if delta == 0 { delta = Double(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)) }
+        if delta == 0 { delta = Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis2)) }
         if delta == 0 { return nil }
         usedScroll = true
 
@@ -488,15 +613,15 @@ final class EventInterceptor {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp:
             let n = buttonNumber(type: type, event: event)
             let isDown = type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown
-            kind = isDown ? "按下" : "松开"
+            kind = isDown ? "down" : "up"
             let raw = event.getIntegerValueField(.mouseEventButtonNumber)
-            detail = "Button \(n)（CGEvent 原始编号 \(raw)）"
+            detail = "\(n)|\(raw)"
         case .scrollWheel:
-            kind = "滚动/扭球"
+            kind = "scroll"
             let p = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
             let l = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
             let h = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)
-            detail = "垂直 \(p) px（行 \(l)），水平 \(h) px"
+            detail = "\(p)|\(l)|\(h)"
         default:
             return
         }

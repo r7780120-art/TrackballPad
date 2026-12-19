@@ -8,6 +8,8 @@ final class ButtonInspectorWindow: NSObject, NSWindowDelegate {
     private var textView: NSTextView?
     private var summaryLabel: NSTextField?
     private var seenButtons: [Int: Int] = [:]
+    /// 记录原始事件，切换语言时可以重新渲染日志
+    private var events: [InspectorEvent] = []
     private let formatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss.SSS"
@@ -17,8 +19,10 @@ final class ButtonInspectorWindow: NSObject, NSWindowDelegate {
     func show() {
         if window == nil { build() }
         seenButtons = [:]
+        events = []
         textView?.string = ""
-        append("请依次按下轨迹球的 4 个按键，并扭动滚球，观察下面显示的编号。\n")
+        applyLanguage()
+        append(introText)
         EventInterceptor.shared.inspectorActive = true
         EventInterceptor.shared.inspectorHandler = { [weak self] e in self?.record(e) }
         NSApp.activate(ignoringOtherApps: true)
@@ -30,7 +34,7 @@ final class ButtonInspectorWindow: NSObject, NSWindowDelegate {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 420),
                          styleMask: [.titled, .closable, .resizable, .miniaturizable],
                          backing: .buffered, defer: false)
-        w.title = "TrackballPad · 按键编号侦测"
+        w.title = L("TrackballPad · 按键编号侦测", "TrackballPad · Button Number Inspector")
         w.isReleasedWhenClosed = false
         w.delegate = self
         w.center()
@@ -61,17 +65,61 @@ final class ButtonInspectorWindow: NSObject, NSWindowDelegate {
         window = w
     }
 
+    private var introText: String {
+        L("请依次按下轨迹球的各个按键，并扭动滚球，观察下面显示的编号。\n",
+          "Press each button on your trackball and twist the ball, then check the numbers shown below.\n")
+    }
+
+    private func applyLanguage() {
+        window?.title = L("TrackballPad · 按键编号侦测", "TrackballPad · Button Number Inspector")
+    }
+
+    /// 语言或配置变化后刷新窗口文字，并用新语言重新渲染已记录的事件
+    func configDidChange() {
+        guard let w = window, w.isVisible else { applyLanguage(); return }
+        applyLanguage()
+        textView?.string = ""
+        append(introText)
+        for e in events { append(format(e)) }
+        updateSummary()
+    }
+
+    private func format(_ e: InspectorEvent) -> String {
+        let parts = e.detail.split(separator: "|").map(String.init)
+        let kind: String
+        var detail = ""
+        switch e.kind {
+        case "down", "up":
+            kind = e.kind == "down" ? L("按下", "Down") : L("松开", "Up")
+            if parts.count == 2 {
+                detail = L("按键 \(parts[0])（CGEvent 原始编号 \(parts[1])）", "Button \(parts[0]) (raw CGEvent number \(parts[1]))")
+            }
+        case "scroll":
+            kind = L("滚动/扭球", "Scroll/Twist")
+            if parts.count == 3 {
+                detail = L("垂直 \(parts[0]) px（行 \(parts[1])），水平 \(parts[2]) px",
+                           "Vertical \(parts[0]) px (lines \(parts[1])), horizontal \(parts[2]) px")
+            }
+        default:
+            kind = e.kind
+            detail = e.detail
+        }
+        return "\(formatter.string(from: e.time))  \(kind)\t\(detail)\n"
+    }
+
     private func record(_ e: InspectorEvent) {
-        if e.kind == "按下", let r = e.detail.split(separator: " ").dropFirst().first, let n = Int(r) {
+        if e.kind == "down", let n = Int(e.detail.split(separator: "|").first ?? "") {
             seenButtons[n, default: 0] += 1
         }
-        append("\(formatter.string(from: e.time))  \(e.kind)\t\(e.detail)\n")
+        events.append(e)
+        append(format(e))
         updateSummary()
     }
 
     private func updateSummary() {
-        let parts = seenButtons.keys.sorted().map { "Button \($0) ×\(seenButtons[$0] ?? 0)" }
-        summaryLabel?.stringValue = parts.isEmpty ? "尚未检测到按键" : "已检测到：" + parts.joined(separator: "，")
+        let parts = seenButtons.keys.sorted().map { n in L("按键 \(n) ×\(seenButtons[n] ?? 0)", "Button \(n) ×\(seenButtons[n] ?? 0)") }
+        summaryLabel?.stringValue = parts.isEmpty ? L("尚未检测到按键", "No buttons detected yet")
+            : L("已检测到：", "Detected: ") + parts.joined(separator: L("，", ", "))
     }
 
     private func append(_ s: String) {

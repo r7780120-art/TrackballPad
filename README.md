@@ -4,7 +4,7 @@
   <h1>TrackballPad</h1>
 
   <p><b>Give your trackball the feel of a Magic Trackpad.</b><br>
-  Turn a 4-button trackball such as the Kensington SlimBlade Pro into a macOS trackpad with 1–4 finger gestures.</p>
+  Turn a multi-button trackball such as the Kensington SlimBlade Pro into a macOS trackpad with 1–4 finger gestures.</p>
 
   <p><b>English</b> | <a href="README_CN.md">简体中文</a></p>
   <p><a href="#quick-start">Quick Start</a> · <a href="#preset-a-default-full-four-finger-trackpad-layout">Presets</a> · <a href="#configuration">Configuration</a> · <a href="#supported-hardware">Supported Hardware</a> · <a href="#technical-limitations">Limitations</a></p>
@@ -16,16 +16,22 @@
 
 - **Pure Swift, zero third-party dependencies.** Built with Swift, AppKit, CoreGraphics and Carbon only; one `./build.sh` compiles it. Lives in the menu bar, never in the Dock.
 - **Native, finger-following trackpad gestures.** The `native_smooth` engine injects macOS's native gesture events, so switching Spaces, Mission Control, zoom and rotation follow your hand in real time. The `shortcut_trigger` engine is the most compatible fallback.
-- **Designed for 4-button trackballs.** Button *N* acts like *N* fingers: hold + roll the ball to swipe, hold + twist the ball to rotate or pinch, and a short press counts as a tap.
+- **Designed for multi-button trackballs.** Button *N* acts like *N* fingers: hold + roll the ball to swipe, hold + twist the ball to rotate or pinch, and a short press counts as a tap. Scroll rings or twist controls that report horizontal scrolling are supported as well.
 - **Supports macOS 26 and macOS 27.** From macOS 27 the Dock reads an IOHIDEvent embedded in the CGEvent; TrackballPad adapts at runtime through its built-in **Private HID Bridge**, and falls back to shortcuts if private APIs are unavailable.
-- **Three presets, fully customizable.** Switch presets from the menu bar, or edit `config.json`, which hot-reloads on save.
+- **Visual Key Binding & Settings window.** Open **Key Binding & Settings…** from the menu bar to record physical buttons with **+ Record & Add**, pick an action for every trigger from dropdowns, switch between Presets **A** / **B** / **C** / **Custom**, and tune gesture and sensitivity sliders. Changes are saved and applied immediately.
+- **Bilingual interface (English / Chinese).** Switch from the menu bar via **Language** › **Follow System** / **中文** / **English**; the whole interface updates instantly without restarting.
+- **Global pause / resume shortcut.** Press **⌃⌘=** (`Control + Command + =`) at any time to pause or resume gesture interception. While paused, all trackball input passes through untouched as normal system / driver behavior.
 
 ## 🖱️ Supported Hardware
 
 - **Primary tested device: Kensington SlimBlade Pro**, with 4 independent buttons, a trackball, and horizontal twist-to-scroll. All three presets are designed around it.
-- **Other trackballs and multi-button mice:** in principle, TrackballPad works with any macOS-compatible multi-button trackball or mouse that sends standard mouse button and scroll events (for example the Kensington Expert Mouse), by adjusting `config.json`. Keep in mind:
+- **Universal by design:** TrackballPad does not depend on a specific model. It works with standard mouse button, movement and scroll events, so any macOS-compatible multi-button trackball or mouse (2, 3, 4, 5+ buttons) that sends these events can be adapted with the built-in **Key Binding & Settings** recorder: record each physical button, then choose its actions. Scroll rings or twist controls that only report horizontal scrolling are handled too.
+- **Honest testing status:** real-hardware testing has only been done on the **Kensington SlimBlade Pro**, because it is the only model on hand. Other devices should work in principle but have not been verified.
+- **Other trackballs and multi-button mice** (for example the Kensington Expert Mouse). Keep in mind:
   - Preset A's full four-finger layout expects **4 distinct buttons**;
   - twist-to-rotate (and twist-to-zoom in Presets B and C) expects a **scroll-wheel / twist-to-scroll** input. Devices with fewer buttons can use Preset B or a trimmed-down custom mapping.
+- **Contributing:** if your trackball does not work out of the box, check its button numbers with the built-in **Button Number Inspector**, then please open an [Issue](https://github.com/r7780120-art/TrackballPad/issues) or submit a **Pull Request** to add presets or improve hardware compatibility. Contributions are welcome!
+
 - **Vendor software:** if vendor software such as Kensington Konnect, KensingtonWorks, or Konductor remaps buttons 3 / 4 to macros, shortcuts, or "disabled", TrackballPad never receives standard mouse button events for them. Set those buttons back to **standard mouse buttons** (e.g. middle click / button 4) in the vendor software so TrackballPad can intercept them.
 
 ## 🎛️ Preset A (default: full four-finger trackpad layout)
@@ -60,6 +66,18 @@ Switch presets anytime from the menu bar icon › **Presets**.
 
 ## 🚀 Quick Start
 
+### Download a prebuilt app
+
+Download the latest `TrackballPad-vX.Y.Z-macOS-arm64.zip` from [GitHub Releases](https://github.com/r7780120-art/TrackballPad/releases), unzip it and move `TrackballPad.app` to `/Applications`. The prebuilt app is for **Apple Silicon (arm64)** Macs and is ad-hoc signed (not notarized).
+
+If macOS Gatekeeper warns that the app cannot be opened, run:
+
+```bash
+xattr -cr /Applications/TrackballPad.app
+```
+
+or allow it in **System Settings › Privacy & Security**. Then grant Accessibility permission as described below.
+
 ### Build from source
 
 Requires macOS 12 or later and Xcode or the Xcode Command Line Tools (`xcode-select --install`):
@@ -81,7 +99,8 @@ The build script generates the app icon from `Resources/AppIcon.png` and applies
    - **macOS 27**: Accessibility has moved to **Privacy & Security › Device Control and Data Access**
 2. Until permission is granted the app retries every 2 seconds; no restart is needed afterwards. The menu bar shows the current permission status.
 3. Rebuilding changes the signature. If gestures suddenly stop working, toggle TrackballPad's permission **off and on again**.
-4. Open the **Button Inspector** from the menu bar and press each of the 4 buttons to confirm their numbers (1 = left click, 2 = right click, 3 / 4 = the other two). If your top buttons are numbered differently, change `buttonNumber` in `config.json`.
+4. Open **Key Binding & Settings…** from the menu bar, click **+ Record & Add** and press a physical button to add it, then choose its actions. If you prefer, open the **Button Number Inspector** and press each button to see its number (1 = left click, 2 = right click, 3 / 4 = the other buttons).
+5. Press **⌃⌘=** (`Control + Command + =`) at any time to pause or resume gestures.
 
 > 💡 **App Exposé does nothing?** macOS needs the matching trackpad gesture enabled:
 > ```bash
@@ -110,6 +129,9 @@ Created on first launch. Save the file and it **reloads automatically**, or clic
 | `scrollTriggerTicks` | `3` | Twist amount that triggers one zoom step in shortcut mode |
 | `lockCursorDuringGesture` | `true` | Keep the pointer still during gestures |
 | `naturalSwipeDirection` | `true` | Set to `false` if swipe directions are reversed |
+| `language` | `system` | Interface language: `system` (follow macOS), `zh` or `en` |
+
+Most of these can be changed in the **Key Binding & Settings…** window without editing the file.
 
 Per button: `shortPressAction`, `doubleTapAction`, `dragUp` / `dragDown` / `dragLeft` / `dragRight` (hold + roll), `holdScrollUp` / `holdScrollDown` (hold + twist).
 

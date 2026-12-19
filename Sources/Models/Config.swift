@@ -176,6 +176,8 @@ struct AppConfig: Codable, Equatable {
     var doubleTapIntervalMs: Double
     /// 双指旋转灵敏度（负数 = 反转旋转方向）
     var rotationSensitivity: Double
+    /// 界面语言（system = 跟随系统）
+    var language: AppLanguage
     var buttons: [ButtonMapping]
 
     static func makeDefault() -> AppConfig {
@@ -192,6 +194,7 @@ struct AppConfig: Codable, Equatable {
             doubleTapIntervalMs: 180.0,
             rotationSensitivity: 1.0,
             buttons: [])
+        c.language = .system
         c.buttons = PresetLibrary.buttons(for: .aFourFingerFull)
         return c
     }
@@ -204,6 +207,7 @@ struct AppConfig: Codable, Equatable {
         case activePreset, gestureEngine, dragThresholdPx, swipeSensitivity, zoomSensitivity
         case lockCursorDuringGesture, naturalSwipeDirection, fullSwipeDistancePx, scrollTriggerTicks, buttons
         case doubleTapIntervalMs, rotationSensitivity
+        case language
     }
 
     init(activePreset: PresetID, gestureEngine: GestureEngineMode, dragThresholdPx: Double, swipeSensitivity: Double,
@@ -221,6 +225,7 @@ struct AppConfig: Codable, Equatable {
         self.scrollTriggerTicks = scrollTriggerTicks
         self.doubleTapIntervalMs = doubleTapIntervalMs
         self.rotationSensitivity = rotationSensitivity
+        self.language = .system
         self.buttons = buttons
     }
 
@@ -238,6 +243,7 @@ struct AppConfig: Codable, Equatable {
         scrollTriggerTicks = (try? c.decodeIfPresent(Double.self, forKey: .scrollTriggerTicks)) ?? d.scrollTriggerTicks
         doubleTapIntervalMs = (try? c.decodeIfPresent(Double.self, forKey: .doubleTapIntervalMs)) ?? d.doubleTapIntervalMs
         rotationSensitivity = (try? c.decodeIfPresent(Double.self, forKey: .rotationSensitivity)) ?? d.rotationSensitivity
+        language = (try? c.decodeIfPresent(AppLanguage.self, forKey: .language)) ?? .system
         buttons = (try? c.decodeIfPresent([ButtonMapping].self, forKey: .buttons)) ?? PresetLibrary.buttons(for: activePreset)
         if buttons.isEmpty { buttons = PresetLibrary.buttons(for: .aFourFingerFull) }
     }

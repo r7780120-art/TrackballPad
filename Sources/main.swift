@@ -8,7 +8,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         ConfigManager.shared.load()
         ConfigManager.shared.beginWatching()
-        ConfigManager.shared.onChange = { [weak self] _ in self?.menuBar.refresh() }
+        ConfigManager.shared.onChange = { [weak self] _ in
+            self?.menuBar.refresh()
+            KeyBindingWindow.shared.configDidChange()
+            ButtonInspectorWindow.shared.configDidChange()
+        }
         menuBar.setup()
 
         // 首次运行时弹出辅助功能授权提示

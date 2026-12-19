@@ -4,7 +4,7 @@
   <h1>TrackballPad</h1>
 
   <p><b>让轨迹球拥有妙控板的手感。</b><br>
-  用 Kensington SlimBlade Pro 等 4 键轨迹球，模拟 macOS 妙控板的 1～4 指手势。</p>
+  用 Kensington SlimBlade Pro 等多键轨迹球，模拟 macOS 妙控板的 1～4 指手势。</p>
 
   <p><a href="README.md">English</a> | <b>简体中文</b></p>
   <p><a href="#快速开始">快速开始</a> · <a href="#方案-a默认四指完整妙控板方案">按键方案</a> · <a href="#自定义配置">自定义配置</a> · <a href="#适配硬件">适配硬件</a> · <a href="#技术限制">技术限制</a></p>
@@ -16,16 +16,22 @@
 
 - **纯 Swift，零第三方依赖**：只用 Swift + AppKit + CoreGraphics + Carbon，一条 `./build.sh` 即可编译，菜单栏常驻，不占 Dock。
 - **原生跟手的妙控板手势**：`native_smooth` 模式直接注入 macOS 原生手势事件，切桌面、调度中心、缩放、旋转都跟着手实时滑动；如遇兼容问题可切换到最稳定的 `shortcut_trigger` 快捷键模式。
-- **为 4 键轨迹球而生**：把「按几号键」对应成「几根手指」，按住 + 滚球相当于滑动，按住 + 扭球相当于旋转 / 捏合，短按 = 轻点。
+- **为多键轨迹球而生**：把「按几号键」对应成「几根手指」，按住 + 滚球相当于滑动，按住 + 扭球相当于旋转 / 捏合，短按 = 轻点。只产生水平滚动的滚环或扭球同样支持。
 - **支持 macOS 26 与 macOS 27**：macOS 27 起 Dock 改读 CGEvent 内嵌的 IOHIDEvent，TrackballPad 通过内置的 **Private HID Bridge** 在运行时自动适配；私有接口不可用时自动退回快捷键方式。
-- **三套预设 + 完全可自定义**：菜单栏一键切换方案，或直接编辑 `config.json`，保存后自动热重载。
+- **可视化「按键绑定与设置」窗口**：在菜单栏打开 **按键绑定与设置…**，用 **＋ 录制添加** 直接按下轨迹球上的实体键完成录入，用下拉菜单为每种操作选择动作，切换方案 **A** / **B** / **C** / **自定义**，并用滑块调节手势与灵敏度。修改会立即保存并生效。
+- **中英文双语界面**：在菜单栏 **语言** › **跟随系统** / **中文** / **English** 中切换，整个界面即时更新，无需重启。
+- **全局暂停 / 恢复快捷键**：随时按 **⌃⌘=**（`Control + Command + =`）暂停或恢复手势拦截。暂停期间，轨迹球的所有输入都会原样交给系统 / 驱动处理。
 
 ## 🖱️ 适配硬件
 
 - **主要测试设备：Kensington SlimBlade Pro**：4 个独立按键 + 轨迹球 + 水平扭球滚动。三套预设都是围绕它设计的。
-- **其他轨迹球 / 多键鼠标**：原理上适用于任何兼容 macOS、能发出标准鼠标按键和滚动事件的多键轨迹球或鼠标（例如 Kensington Expert Mouse 等），通过调整 `config.json` 即可使用。需要注意：
+- **架构上是通用的**：TrackballPad 不绑定具体型号，只依赖标准的鼠标按键、移动和滚动事件。任何兼容 macOS、能发出这些事件的多键轨迹球或鼠标（2、3、4、5 键及以上），都可以用内置的 **按键绑定与设置** 录制功能来适配：逐个录制实体按键，再为它选择动作。只产生水平滚动的滚环或扭球也能正常使用。
+- **如实说明测试情况**：目前只在 **Kensington SlimBlade Pro** 上做过实机测试，因为手头只有这一款。其他设备原理上可以使用，但尚未验证。
+- **其他轨迹球 / 多键鼠标**（例如 Kensington Expert Mouse 等）。需要注意：
   - 方案 A 的四指完整布局需要 **4 个独立按键**；
   - 扭球旋转（以及方案 B / C 的扭球缩放）需要设备提供**滚轮 / 扭球滚动**输入；按键较少的设备可以改用方案 B，或自行删减映射。
+- **欢迎贡献**：如果你的轨迹球不能直接使用，可以先用内置的 **按键编号侦测** 窗口查看各按键的编号，然后欢迎提交 [Issue](https://github.com/r7780120-art/TrackballPad/issues) 或 **Pull Request**，一起添加预设、改进硬件兼容性！
+
 - **厂商驱动软件**：如果 Kensington Konnect、KensingtonWorks、Konductor 等厂商软件把按键 3 / 4 改成了宏、快捷键或「禁用」，TrackballPad 就收不到标准的鼠标按键事件。请在厂商软件中把这些按键恢复为**标准鼠标按键**（如中键 / 第 4 键），TrackballPad 才能拦截它们。
 
 ## 🎛️ 方案 A（默认：四指完整妙控板方案）
@@ -60,6 +66,18 @@
 
 ## 🚀 快速开始
 
+### 下载预编译版本
+
+在 [GitHub Releases](https://github.com/r7780120-art/TrackballPad/releases) 下载最新的 `TrackballPad-vX.Y.Z-macOS-arm64.zip`，解压后把 `TrackballPad.app` 移到「应用程序」（`/Applications`）。预编译版本适用于 **Apple Silicon（arm64）** Mac，采用本地签名（ad-hoc），未经过 Apple 公证。
+
+如果 macOS Gatekeeper 提示无法打开，可在终端执行：
+
+```bash
+xattr -cr /Applications/TrackballPad.app
+```
+
+或者在 **系统设置 › 隐私与安全性** 中允许打开。然后按下面的步骤授予辅助功能权限。
+
 ### 从源码编译
 
 需要 macOS 12 或更高版本，以及 Xcode 或 Xcode 命令行工具（`xcode-select --install`）：
@@ -81,7 +99,8 @@ open /Applications/TrackballPad.app
    - **macOS 27**：原来的「辅助功能」已更名为 **隐私与安全性 › 设备控制和数据访问**
 2. 未授权时程序每 2 秒自动重试，授权后无需重启。菜单栏图标中会显示当前权限状态。
 3. 每次重新编译后签名会变化，如果手势突然失效，把 TrackballPad 的权限开关**关掉再打开**一次即可。
-4. 菜单栏 › **打开「按键编号侦测」窗口**，依次按下 4 个按键，确认编号（1 = 左键，2 = 右键，3 / 4 = 另外两个键）。若左上 / 右上不是 3 / 4，在 `config.json` 中修改对应的 `buttonNumber`。
+4. 菜单栏 › **按键绑定与设置…**，点 **＋ 录制添加** 后按下轨迹球上的实体键即可添加，再为它选择动作。也可以打开 **按键编号侦测** 窗口，依次按下各个按键查看编号（1 = 左键，2 = 右键，3 / 4 = 其他按键）。
+5. 随时按 **⌃⌘=**（`Control + Command + =`）暂停或恢复手势。
 
 > 💡 **应用窗口（App Exposé）没有反应？** 系统需要开启对应的触控板手势。可在终端执行：
 > ```bash
@@ -112,6 +131,7 @@ open /Applications/TrackballPad.app
 | `scrollTriggerTicks` | `3` | 快捷键模式下扭球累计多少触发一次缩放 |
 | `lockCursorDuringGesture` | `true` | 手势期间指针保持不动 |
 | `naturalSwipeDirection` | `true` | 滑动方向反了就改成 `false` |
+| `language` | `system` | 界面语言：`system`（跟随系统）、`zh`（中文）或 `en`（English） |
 
 每个按键可配置：`shortPressAction`、`doubleTapAction`、`dragUp` / `dragDown` / `dragLeft` / `dragRight`（按住 + 滚球）、`holdScrollUp` / `holdScrollDown`（按住 + 扭球）。
 

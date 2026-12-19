@@ -68,6 +68,15 @@ final class ConfigManager {
         onChange?(config)
     }
 
+    /// 修改配置并保存（写入后由文件监听比对内容，自己写入的内容不会再次触发重载）
+    func update(_ mutate: (inout AppConfig) -> Void) {
+        let before = config
+        mutate(&config)
+        guard config != before else { return }
+        save()
+        onChange?(config)
+    }
+
     /// 用户手动改了按键映射后，把方案标记为自定义
     func markCustom() {
         config.activePreset = .custom
