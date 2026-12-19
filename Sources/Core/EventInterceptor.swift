@@ -14,7 +14,7 @@ struct InspectorEvent {
 final class EventInterceptor {
     static let shared = EventInterceptor()
 
-    enum State { case idle, pressed, draggingGesture }
+    enum State { case idle, pressed, draggingGesture, dragModeCountdown, dragMode }
 
     enum DragAxis { case undetermined, horizontal, vertical }
 
@@ -35,6 +35,9 @@ final class EventInterceptor {
 
     private func cancelInFlightGesture() {
         cancelPendingTap()
+        cancelDragModeCountdown()
+        swallowDragExitUp = false
+        if dragModeButtonDown { postLeftButton(.leftMouseUp, at: currentPointerLocation()) }
         if engine.magnifyActive { engine.endMagnify() }
         if engine.rotateActive { engine.endRotate() }
         if engine.dockActive { engine.endDock(cancelled: true) }
@@ -60,6 +63,8 @@ final class EventInterceptor {
     private var pressFlags: CGEventFlags = []
     private var scrollAccum: Double = 0
     private var usedScroll = false
+    /// 当前这段“向左滚”的开始时间（秒，systemUptime）：左滚被识别时开始计时；向左的净位移回到 0 或变成向右时清零，再次向左时重新计时
+    private var leftSwipeStartedAt: TimeInterval?
 
     // draggingGesture 状态
     private var axis: DragAxis = .undetermined
@@ -84,6 +89,22 @@ final class EventInterceptor {
     private var pendingTapTimer: DispatchWorkItem?
     /// 第二次按下发生在等待双击期间（要等它松手才知道是双击还是拖动）
     private var secondTapCandidate = false
+
+    // MARK: 按键 3 长按读秒 → 拖动模式（近似三指拖移）
+    /// 读秒的按键编号
+    private static let dragModeButton = 3
+    private var dragCountdownTimer: DispatchSourceTimer?
+    private var dragCountdownStart: TimeInterval = 0
+    private var dragCountdownDuration: TimeInterval = 1.0
+    /// 读秒至少持续这么久才显示进度圈，避免普通短按（查词典）时闪一下
+    private static let dragRingAppearDelay: TimeInterval = 0.15
+    /// 拖动模式中是否已经发出左键按下（尚未松开）
+    private var dragModeButtonDown = false
+    /// 拖动模式中再次按下按键 3（放下并退出）之后，要吞掉的那次按键 3 松开
+    private var swallowDragExitUp = false
+    /// 进入拖动模式后，按键 3 是否还没松开（进入时按键 3 仍按着；这次松开不放下）
+    private var dragModeAwaitingInitialRelease = false
+    private var dragLastLocation = CGPoint.zero
 
     private var config: AppConfig { ConfigManager.shared.config }
     private let engine = TrackpadGestureEngine.shared
@@ -144,6 +165,9 @@ final class EventInterceptor {
 
     func stop() {
         cancelPendingTap()
+        cancelDragModeCountdown()
+        swallowDragExitUp = false
+        if dragModeButtonDown { postLeftButton(.leftMouseUp, at: currentPointerLocation()) }
         if let t = tap { CGEvent.tapEnable(tap: t, enable: false) }
         if let s = runLoopSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), s, .commonModes) }
         tap = nil
@@ -284,8 +308,22 @@ final class EventInterceptor {
             // 没有手势的键：如果上一个手势键还按着，先结束
             // 等待双击判定的短按照常生效
             if pendingTap != nil && pendingTap?.button != n { firePendingSingleTap() }
+            // 拖动模式中按下了没有手势的键（例如左键）：先放下，结束拖动模式，避免左键一直按着；再把这次按下交给系统
+            if state == .dragMode { endDragMode(at: currentPointerLocation()) }
+            if state == .dragModeCountdown { cancelDragModeCountdown(); resetToIdle() }
             return pass
         }
+        // 拖动模式中再次按下按键 3：放下并退出拖动模式。这次按下和随后的松开都吞掉，
+        // 不再触发查词典、新的读秒或滑动手势
+        if state == .dragMode, n == Self.dragModeButton {
+            endDragMode(at: currentPointerLocation())
+            swallowDragExitUp = true
+            return nil
+        }
+        // 拖动模式中按下了别的手势键：先放下并结束拖动模式（避免左键一直按着），再照常处理这个键
+        if state == .dragMode { endDragMode(at: currentPointerLocation()) }
+        if state == .dragModeCountdown { cancelDragModeCountdown(); resetToIdle() }
+
         // 若已有另一个手势键处于按下状态，先收尾
         if state != .idle { finishGestureOrClick(replayIfClick: false, location: event.location) }
 
@@ -316,12 +354,34 @@ final class EventInterceptor {
         liveDock = false
         pressClickCount = event.getIntegerValueField(.mouseEventClickState)
         pressFlags = event.flags
+        if n == Self.dragModeButton {
+            // 按键 3 按下且球不动：开始读秒，读满进入拖动模式
+            startDragModeCountdown()
+        }
         return nil   // 吞掉按下，松手时若没有拖动再补发点击
     }
 
     private func buttonUp(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         let pass = Unmanaged.passUnretained(event)
         let n = buttonNumber(type: type, event: event)
+        if swallowDragExitUp, n == Self.dragModeButton {
+            // 放下并退出拖动模式的那次按键 3 松开：吞掉
+            swallowDragExitUp = false
+            return nil
+        }
+        if state == .dragMode {
+            // 拖动模式中松开按键 3 不放下、不退出；进入拖动模式时仍按着的那次松开也一样
+            if n == Self.dragModeButton {
+                dragModeAwaitingInitialRelease = false
+                return nil
+            }
+            return pass   // 别的键的松开照常放行
+        }
+        if state == .dragModeCountdown, n == activeButton {
+            // 读秒未满就松开：仍是短按（查词典）
+            cancelDragModeCountdown()
+            state = .pressed
+        }
         guard state != .idle, n == activeButton else { return pass }
         finishGestureOrClick(replayIfClick: true, location: event.location)
         return nil
@@ -331,14 +391,25 @@ final class EventInterceptor {
         let pass = Unmanaged.passUnretained(event)
         guard state != .idle else { return pass }
 
+        if state == .dragMode {
+            // 拖动模式：指针跟随滚球移动，并以“左键拖动”事件送出；不锁定指针
+            dragLastLocation = event.location
+            postLeftDragged(to: event.location,
+                            dx: event.getIntegerValueField(.mouseEventDeltaX),
+                            dy: event.getIntegerValueField(.mouseEventDeltaY))
+            return nil
+        }
+
         let dx = Double(event.getIntegerValueField(.mouseEventDeltaX))
         let dy = Double(event.getIntegerValueField(.mouseEventDeltaY))
         accumX += dx
         accumY += dy
 
-        if state == .pressed {
+        if state == .pressed || state == .dragModeCountdown {
             let dist = (accumX * accumX + accumY * accumY).squareRoot()
             if dist >= config.dragThresholdPx {
+                // 读秒未满就滚过阈值：取消读秒，照原来的方向触发按键 3 的滑动手势
+                if state == .dragModeCountdown { cancelDragModeCountdown() }
                 state = .draggingGesture
                 axis = abs(accumX) >= abs(accumY) ? .horizontal : .vertical
                 startDragGesture()
@@ -346,6 +417,7 @@ final class EventInterceptor {
         } else if state == .draggingGesture {
             continueDragGesture(dx: dx, dy: dy)
         }
+        trackLeftSwipeDuration()
 
         if config.lockCursorDuringGesture {
             CGWarpMouseCursorPosition(anchor)
@@ -357,6 +429,7 @@ final class EventInterceptor {
     private func scrolled(event: CGEvent) -> Unmanaged<CGEvent>? {
         let pass = Unmanaged.passUnretained(event)
         guard state != .idle, let m = activeMapping else { return pass }
+        if state == .dragMode { return pass }
         guard m.holdScrollUp != .none || m.holdScrollDown != .none else { return pass }
         // 扭球了就不算“短按两下”的第二下：之前那次短按照常生效
         if secondTapCandidate { secondTapCandidate = false; firePendingSingleTap() }
@@ -470,6 +543,17 @@ final class EventInterceptor {
 
     private var liveMotion: DockMotion = .horizontal
 
+    /// 记录向左滚球的持续时间：只在已经识别为手势、且当前净位移是向左（水平为主）时计时
+    private func trackLeftSwipeDuration() {
+        guard state == .draggingGesture else { return }
+        let goingLeft = accumX < 0 && abs(accumX) >= abs(accumY)
+        if goingLeft {
+            if leftSwipeStartedAt == nil { leftSwipeStartedAt = ProcessInfo.processInfo.systemUptime }
+        } else if accumX >= 0 {
+            leftSwipeStartedAt = nil
+        }
+    }
+
     private func continueDragGesture(dx: Double, dy: Double) {
         if liveDragZoom {
             // 轴已在超过阈值时锁定：竖直方向才缩放；向上滚（dy < 0）= 放大
@@ -483,6 +567,8 @@ final class EventInterceptor {
     }
 
     private func finishGestureOrClick(replayIfClick: Bool, location: CGPoint) {
+        if state == .dragModeCountdown { cancelDragModeCountdown(); state = .pressed }
+        if state == .dragMode { endDragMode(at: location); return }
         defer { resetToIdle() }
         guard let m = activeMapping else { return }
 
@@ -535,13 +621,20 @@ final class EventInterceptor {
                 finalAxis = axis
             }
             let positive = finalAxis == .horizontal ? accumX > 0 : accumY > 0
-            let action = actionFor(axis: finalAxis, positive: positive)
+            var action = actionFor(axis: finalAxis, positive: positive)
+            // 向左滚球分两档：左滚动作是“后退”时，从左滚被识别到松手持续达到 longLeftSwipeDurationMs → 通知中心（不再后退）。
+            // 中途反向、松手时已不再是向左滚的，不会打开通知中心。
+            if finalAxis == .horizontal, !positive,
+               action == .back, let started = leftSwipeStartedAt,
+               (ProcessInfo.processInfo.systemUptime - started) * 1000.0 >= max(0, config.longLeftSwipeDurationMs) {
+                action = .notificationCenter
+            }
             if liveDock {
                 engine.endDock()
                 return
             }
             engine.perform(action)
-        case .idle:
+        case .idle, .dragModeCountdown, .dragMode:
             break
         }
     }
@@ -595,13 +688,89 @@ final class EventInterceptor {
     }
 
     private func resetToIdle() {
+        if dragCountdownTimer != nil || state == .dragModeCountdown { cancelDragModeCountdown() }
         state = .idle
         liveDragZoom = false
         activeButton = 0
         activeMapping = nil
         liveDock = false
+        leftSwipeStartedAt = nil
         axis = .undetermined
         chosenAction = .none
+    }
+
+    // MARK: - 按键 3 长按读秒 → 拖动模式
+
+    private func startDragModeCountdown() {
+        cancelDragModeCountdown()
+        let d = config.threeFingerDragHoldSeconds
+        dragCountdownDuration = d.isFinite ? min(3.0, max(0.3, d)) : 0.8
+        dragCountdownStart = ProcessInfo.processInfo.systemUptime
+        state = .dragModeCountdown
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        t.schedule(deadline: .now() + 1.0 / 60.0, repeating: 1.0 / 60.0)
+        t.setEventHandler { [weak self] in self?.dragCountdownTick() }
+        dragCountdownTimer = t
+        t.resume()
+    }
+
+    private func dragCountdownTick() {
+        guard state == .dragModeCountdown, dragCountdownTimer != nil else { return }
+        let elapsed = ProcessInfo.processInfo.systemUptime - dragCountdownStart
+        if elapsed >= dragCountdownDuration {
+            enterDragMode()
+        } else if elapsed >= Self.dragRingAppearDelay {
+            DragCountdownRing.shared.show(progress: elapsed / dragCountdownDuration)
+        }
+    }
+
+    private func cancelDragModeCountdown() {
+        dragCountdownTimer?.cancel()
+        dragCountdownTimer = nil
+        DragCountdownRing.shared.hide()
+    }
+
+    /// 读秒已满：进入拖动模式，按下左键并保持
+    private func enterDragMode() {
+        cancelDragModeCountdown()
+        guard state == .dragModeCountdown else { return }
+        state = .dragMode
+        dragModeAwaitingInitialRelease = true
+        let loc = currentPointerLocation()
+        dragLastLocation = loc
+        postLeftButton(.leftMouseDown, at: loc)
+        dragModeButtonDown = true
+    }
+
+    /// 结束拖动模式：松开左键（放下）
+    private func endDragMode(at location: CGPoint) {
+        if dragModeButtonDown { postLeftButton(.leftMouseUp, at: location) }
+        dragModeButtonDown = false
+        resetToIdle()
+    }
+
+    /// 当前指针位置（CG 坐标）
+    private func currentPointerLocation() -> CGPoint {
+        CGEvent(source: nil)?.location ?? dragLastLocation
+    }
+
+    private func postLeftButton(_ type: CGEventType, at location: CGPoint) {
+        guard let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: location, mouseButton: .left) else { return }
+        e.setIntegerValueField(.mouseEventButtonNumber, value: 0)
+        e.setIntegerValueField(.mouseEventClickState, value: 1)
+        e.setIntegerValueField(.eventSourceUserData, value: TrackpadGestureEngine.syntheticTag)
+        e.post(tap: .cghidEventTap)
+        if type == .leftMouseUp { dragModeButtonDown = false }
+    }
+
+    private func postLeftDragged(to location: CGPoint, dx: Int64, dy: Int64) {
+        guard let e = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: location, mouseButton: .left) else { return }
+        e.setIntegerValueField(.mouseEventButtonNumber, value: 0)
+        e.setIntegerValueField(.mouseEventClickState, value: 1)
+        e.setIntegerValueField(.mouseEventDeltaX, value: dx)
+        e.setIntegerValueField(.mouseEventDeltaY, value: dy)
+        e.setIntegerValueField(.eventSourceUserData, value: TrackpadGestureEngine.syntheticTag)
+        e.post(tap: .cghidEventTap)
     }
 
     // MARK: - 侦测

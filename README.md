@@ -18,8 +18,10 @@
 - **Native, finger-following trackpad gestures.** The `native_smooth` engine injects macOS's native gesture events, so switching Spaces, Mission Control, zoom and rotation follow your hand in real time. The `shortcut_trigger` engine is the most compatible fallback.
 - **Designed for multi-button trackballs.** Button *N* acts like *N* fingers: hold + roll the ball to swipe, hold + twist the ball to rotate or pinch, and a short press counts as a tap. Scroll rings or twist controls that report horizontal scrolling are supported as well.
 - **Supports macOS 26 and macOS 27.** From macOS 27 the Dock reads an IOHIDEvent embedded in the CGEvent; TrackballPad adapts at runtime through its built-in **Private HID Bridge**, and falls back to shortcuts if private APIs are unavailable.
-- **Visual Key Binding & Settings window.** Open **Key Binding & Settings…** from the menu bar to record physical buttons with **+ Record & Add**, pick an action for every trigger from dropdowns, switch between Presets **A** / **B** / **C** / **Custom**, and tune gesture and sensitivity sliders. Changes are saved and applied immediately.
+- **Visual Key Binding & Settings window.** Open **Key Binding & Settings…** from the menu bar to record physical buttons with **+ Record & Add**, pick an action for every trigger from dropdowns, switch between Presets **A** / **B** / **C** / **Custom**, and tune gesture and sensitivity sliders. Edits in the window are kept as a draft until you click **Save** at the top right; closing the window without saving reverts them.
 - **Bilingual interface (English / Chinese).** Switch from the menu bar via **Language** › **Follow System** / **中文** / **English**; the whole interface updates instantly without restarting.
+- **Three-finger drag mode.** Hold Button 3 with the ball still: a progress ring appears beside the pointer, and when it fills (default 0.8 s) drag mode starts. After that you can release Button 3: rolling the ball drags (windows, files, text selections), and pressing Button 3 again drops and exits.
+- **Tuned against Apple's Trackpad gestures.** The gesture mapping follows the [Trackpad gestures on Mac](https://support.apple.com/en-us/102482) documented by Apple.
 - **Global pause / resume shortcut.** Press **⌃⌘=** (`Control + Command + =`) at any time to pause or resume gesture interception. While paused, all trackball input passes through untouched as normal system / driver behavior.
 
 ## 🖱️ Supported Hardware
@@ -36,24 +38,28 @@
 
 ## 🎛️ Preset A (default: full four-finger trackpad layout)
 
-Mirrors the Magic Trackpad: the button you hold maps to the number of fingers.
+Mirrors the Magic Trackpad: the button you hold maps to the number of fingers. TrackballPad was tuned against the Trackpad gestures documented by Apple here: [Trackpad gestures on Mac](https://support.apple.com/en-us/102482).
 
 | Button | Fingers | Action | Result |
 |---|---|---|---|
 | **Button 1** | 1 finger | Short press / hold and drag | Left click / drag |
 | **Button 2** | 2 fingers | Short press | Right click |
 | | | Double tap | **Smart zoom** |
-| | | Hold + roll left / right | Back / Forward |
+| | | Hold + roll left briefly / roll right | Back / Forward |
+| | | Hold + roll left for longer (default 270 ms) then release | **Notification Center** |
 | | | Hold + roll up / down | **Pinch zoom** (up = zoom in, down = zoom out) |
 | | | Hold + twist | **Rotate** (continuous, follows the twist) |
 | **Button 3** | 3 fingers | Short press | **Look Up / preview link** (⌃⌘D) |
 | | | Hold + roll left / right | Switch Spaces |
 | | | Hold + roll up | Mission Control |
 | | | Hold + roll down | App Exposé |
+| | | Hold with the ball still until the ring fills (default 0.8 s) | **Drag mode** (approximates three-finger drag) |
 | **Button 4** | 4 fingers | Short press | Unassigned (bind anything, e.g. middle click) |
 | | | Hold + roll up | Show Desktop |
 | | | Hold + roll down | Launchpad |
-| | | Hold + roll left | Notification Center |
+| | | Hold + roll left / right | Switch Spaces / full-screen apps |
+
+**Drag mode (Button 3):** hold Button 3 and keep the ball still. A ring beside the pointer fills up (default 0.8 s, adjustable with the **Three-Finger Drag Hold Time** slider). When it is full, drag mode starts: you can release Button 3, and rolling the ball now drags whatever is under the pointer, like holding the left mouse button. Press Button 3 again to drop and exit drag mode; that press does not trigger Look Up. If you release Button 3 before the ring fills, it is a normal short press (Look Up). If you roll the ball before the ring fills, the ring is cancelled and the usual Button 3 swipe runs. Pressing any button other than Button 3 while dragging drops and exits drag mode first, then runs that button's normal action.
 
 > 💡 The double-tap window for Button 2 is 180 ms, so a single right click waits about 0.18 s to rule out a double tap. If that bothers you, move smart zoom to a short press of Button 4.
 
@@ -122,6 +128,8 @@ Created on first launch. Save the file and it **reloads automatically**, or clic
 | `gestureEngine` | `native_smooth` | `native_smooth` (native animated gestures) or `shortcut_trigger` (shortcut fallback, most compatible) |
 | `doubleTapIntervalMs` | `180` | Maximum gap (ms) between two short presses to count as a double tap; only affects buttons with a `doubleTapAction` |
 | `rotationSensitivity` | `1.0` | Rotation sensitivity; a **negative** value reverses the rotation direction |
+| `longLeftSwipeDurationMs` | `270` | Hold time (ms) of a left roll whose action is Back before releasing it opens Notification Center instead of going Back (range 200–1500) |
+| `threeFingerDragHoldSeconds` | `0.8` | Seconds Button 3 must be held with the ball still for the ring to fill and enter drag mode (range 0.3–3.0) |
 | `dragThresholdPx` | `18` | Pixels the ball must move while held before it counts as a gesture rather than a short press |
 | `swipeSensitivity` | `1.0` | Swipe sensitivity |
 | `zoomSensitivity` | `1.0` | Zoom sensitivity |
@@ -131,7 +139,7 @@ Created on first launch. Save the file and it **reloads automatically**, or clic
 | `naturalSwipeDirection` | `true` | Set to `false` if swipe directions are reversed |
 | `language` | `system` | Interface language: `system` (follow macOS), `zh` or `en` |
 
-Most of these can be changed in the **Key Binding & Settings…** window without editing the file.
+Most of these can be changed in the **Key Binding & Settings…** window without editing the file. Changes made in that window take effect only after you click **Save**; closing the window without saving discards them.
 
 Per button: `shortPressAction`, `doubleTapAction`, `dragUp` / `dragDown` / `dragLeft` / `dragRight` (hold + roll), `holdScrollUp` / `holdScrollDown` (hold + twist).
 

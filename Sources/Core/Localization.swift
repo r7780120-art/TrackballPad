@@ -121,9 +121,9 @@ extension PresetLibrary {
             return """
             Preset A: Four-Button 1/2/3/4-Finger Trackpad Mapping (Recommended)
             · Button 1: one-finger left click
-            · Button 2 (two fingers): short press = right click; double tap = Smart Zoom; hold + roll left/right = two-finger Back / Forward; hold + roll up/down = pinch zoom (up to zoom in, down to zoom out); hold + twist = two-finger rotate
+            · Button 2 (two fingers): short press = right click; double tap = Smart Zoom; hold + roll left briefly / right = two-finger Back / Forward; hold + roll left for longer then release = Notification Center; hold + roll up/down = pinch zoom (up to zoom in, down to zoom out); hold + twist = two-finger rotate
             · Button 3 (three fingers): short press = Look Up; hold + roll = three-finger gestures (left/right switch Spaces, up = Mission Control, down = App Exposé)
-            · Button 4 (four fingers): hold + roll = four-finger gestures (up = Show Desktop, down = Launchpad, left = Notification Center)
+            · Button 4 (four fingers): hold + roll = four-finger gestures (left/right switch Spaces / full-screen apps, up = Show Desktop, down = Launchpad)
             """
         case .bSingleButton:
             return """

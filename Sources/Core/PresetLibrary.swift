@@ -29,9 +29,9 @@ enum PresetLibrary {
             return """
             方案 A：四键 1/2/3/4 指妙控板全映射（推荐）
             · 按键 1：单指左键
-            · 按键 2（双指）：短按 = 右键；短按两下 = 智能缩放；按住 + 左右滚球 = 双指前进 / 后退；按住 + 上下滚球 = 双指捏合缩放（上推放大、下拉缩小）；按住 + 扭球 = 双指旋转
+            · 按键 2（双指）：短按 = 右键；短按两下 = 智能缩放；按住 + 左右短距离滚球 = 双指前进 / 后退；按住 + 向左滚球持续较久再松手 = 通知中心；按住 + 上下滚球 = 双指捏合缩放（上推放大、下拉缩小）；按住 + 扭球 = 双指旋转
             · 按键 3（三指）：短按 = 查词典 / 预览链接；按住滚球 = 三指手势（左右切桌面、上 = 调度中心、下 = 应用窗口）
-            · 按键 4（四指）：按住滚球 = 四指手势（上 = 显示桌面、下 = 启动台、左 = 通知中心）
+            · 按键 4（四指）：按住滚球 = 四指手势（左右切桌面 / 全屏应用、上 = 显示桌面、下 = 启动台）
             """
         case .bSingleButton:
             return """
@@ -77,7 +77,8 @@ enum PresetLibrary {
                           shortPressAction: .none,
                           dragUp: .showDesktop,
                           dragDown: .launchpad,
-                          dragLeft: .notificationCenter),
+                          dragLeft: .spacesLeft,
+                          dragRight: .spacesRight),
         ]
     }
 

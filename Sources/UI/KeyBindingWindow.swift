@@ -125,7 +125,8 @@ private final class FlippedView: NSView {
 // MARK: - 「按键绑定与设置」窗口
 
 /// 通用的可视化按键绑定与设置窗口：录制任意按键编号、用下拉菜单绑定手势、调节灵敏度。
-/// 所有修改立即通过 ConfigManager 保存到 config.json。
+/// 窗口内的修改先保存在草稿里，点右上角「保存」才写入 config.json 并生效；
+/// 未保存就关闭窗口或退出程序时，草稿丢弃，保持上一次保存的配置。
 final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     static let shared = KeyBindingWindow()
 
@@ -214,6 +215,17 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
     private let lockSwitch = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let reverseRotation = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private var sliders: [String: (NSSlider, NSTextField, String)] = [:]
+    /// 向左长滚打开通知中心的持续时间：拖动拉条只改界面，点「保存」才写入并生效
+    private let longLeftSlider = NSSlider(value: 270, minValue: 200, maxValue: 1500, target: nil, action: nil)
+    private let longLeftValue = label("", size: 12, color: .secondaryLabelColor)
+    /// 三指拖移读秒（按键 3 长按进入拖动模式的时长，秒）：同样只改草稿，点「保存」才写入并生效
+    private let dragHoldSlider = NSSlider(value: 0.8, minValue: 0.3, maxValue: 3.0, target: nil, action: nil)
+    private let dragHoldValue = label("", size: 12, color: .secondaryLabelColor)
+    /// 窗口级「保存」按钮（右上角，与左侧预设按钮同一行），两个标签页都显示
+    private let saveButton = NSButton(title: "", target: nil, action: nil)
+    private let saveStatus = label("", size: 11, color: .secondaryLabelColor)
+    /// 窗口内尚未保存的草稿；nil 表示窗口未打开。所有窗口内修改只改草稿，点「保存」才写入
+    private var draft: AppConfig?
 
     /// 当前选中的按键编号
     private var selectedNumber: Int?
@@ -221,7 +233,69 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
     private var captureMode: CaptureMode = .none
     private enum CaptureMode { case none, add, rerecord }
 
-    private var config: AppConfig { ConfigManager.shared.config }
+    private var savedConfig: AppConfig { ConfigManager.shared.config }
+    /// 窗口显示的是草稿（未打开窗口时为已保存配置）
+    private var config: AppConfig { draft ?? ConfigManager.shared.config }
+    private var isDirty: Bool {
+        guard var d = draft else { return false }
+        var s = savedConfig
+        d.language = s.language
+        s.language = d.language
+        return d != s
+    }
+
+    /// 修改草稿（不写入 config.json，不影响正在运行的手势）
+    private func editDraft(_ mutate: (inout AppConfig) -> Void) {
+        var d = draft ?? savedConfig
+        mutate(&d)
+        draft = d
+        refreshAll()
+    }
+
+    private func updateSaveStatus() {
+        if isDirty {
+            saveStatus.stringValue = L("有未保存的修改", "Unsaved changes")
+            saveStatus.textColor = .systemOrange
+        } else if saveStatus.stringValue == L("已保存并生效", "Saved and applied") {
+            saveStatus.textColor = .secondaryLabelColor
+        } else {
+            saveStatus.stringValue = ""
+        }
+    }
+
+    /// 把名称输入框里尚未结束编辑的文字写进草稿
+    private func commitPendingName() {
+        guard let n = selectedNumber, nameField.currentEditor() != nil,
+              let m = config.buttons.first(where: { $0.buttonNumber == n }) else { return }
+        let text = nameField.stringValue
+        if PresetLibrary.displayLabel(m.label, buttonNumber: n) == text { return }
+        var d = draft ?? savedConfig
+        if let i = d.buttons.firstIndex(where: { $0.buttonNumber == n }) {
+            d.buttons[i].label = text
+            d.activePreset = .custom
+        }
+        draft = d
+    }
+
+    @objc private func saveClicked() {
+        window?.makeFirstResponder(nil)
+        commitPendingName()
+        guard var d = draft else { return }
+        d.language = savedConfig.language
+        let toSave = d
+        // 写入 config.json 并通知运行中的程序，立即生效，无需「重新加载配置」
+        ConfigManager.shared.update { $0 = toSave }
+        draft = savedConfig
+        refreshAll()
+        saveStatus.stringValue = L("已保存并生效", "Saved and applied")
+        saveStatus.textColor = .secondaryLabelColor
+    }
+
+    /// 丢弃未保存的草稿（关闭窗口时）
+    private func discardDraft() {
+        draft = nil
+        saveStatus.stringValue = ""
+    }
     private var buttons: [ButtonMapping] { config.buttons.sorted { $0.buttonNumber < $1.buttonNumber } }
 
     private override init() { super.init() }
@@ -230,6 +304,7 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
 
     func show() {
         if !built { build() }
+        if draft == nil || window?.isVisible != true { draft = savedConfig; saveStatus.stringValue = "" }
         refreshAll()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -262,7 +337,11 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         let resetButton = locButton(NSButton(title: "", target: self, action: #selector(resetPreset)), "重置为预设默认", "Reset to Preset Defaults")
         resetButton.bezelStyle = .rounded
 
-        let topRow = hstack([loc("预设方案", "Preset", weight: .medium), presetPopup, resetButton, spacer()], spacing: 8)
+        _ = locButton(saveButton, "保存", "Save")
+        saveButton.bezelStyle = .rounded
+        saveButton.target = self
+        saveButton.action = #selector(saveClicked)
+        let topRow = hstack([loc("预设方案", "Preset", weight: .medium), presetPopup, resetButton, spacer(), saveStatus, saveButton], spacing: 8)
         let hintRow = hstack([presetHint])
 
         // 录制状态横幅
@@ -441,8 +520,8 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
             grid.addRow(with: [title, popup])
         }
 
-        let note = loc("修改会立即保存到 config.json 并生效。下拉选「无」表示该操作不触发任何动作。",
-                       "Changes are saved to config.json and applied immediately. Choose “None” to make an action do nothing.", size: 11, color: .secondaryLabelColor)
+        let note = loc("修改后需点右上角「保存」才会保存并生效；未保存就关闭窗口会恢复原样。下拉选「无」表示该操作不触发任何动作。",
+                       "Changes apply only after you click Save at the top right; closing the window without saving reverts them. Choose “None” to make an action do nothing.", size: 11, color: .secondaryLabelColor)
 
         let form = vstack([header, numberRow, warnRow, separator(), grid, spacer(), note], spacing: 10)
         form.translatesAutoresizingMaskIntoConstraints = false
@@ -549,6 +628,44 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         let reveal = locButton(NSButton(title: "", target: self, action: #selector(revealConfigFile)), "在访达中显示", "Show in Finder")
         reveal.bezelStyle = .rounded
 
+        longLeftSlider.target = self
+        longLeftSlider.action = #selector(longLeftSliderChanged(_:))
+        longLeftSlider.isContinuous = true
+        longLeftSlider.translatesAutoresizingMaskIntoConstraints = false
+        longLeftSlider.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        longLeftValue.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        longLeftValue.translatesAutoresizingMaskIntoConstraints = false
+        longLeftValue.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        let longLeftTitle = loc("向左长滚打开通知中心的持续时间", "Hold time for long left roll to open Notification Center")
+        longLeftTitle.translatesAutoresizingMaskIntoConstraints = false
+        longLeftTitle.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        longLeftTitle.maximumNumberOfLines = 3
+        longLeftTitle.lineBreakMode = .byWordWrapping
+        let longLeftHint = loc("按住按键 2 向左滚球，从识别为左滚起持续达到此时长再松手 = 通知中心；更早松手 = 后退。拖动后点窗口右上角「保存」生效。",
+                               "Hold button 2 and roll left: release after this time = Notification Center; release earlier = Back. Click Save at the top right to apply.",
+                               size: 11, color: .tertiaryLabelColor)
+        longLeftHint.maximumNumberOfLines = 3
+        longLeftHint.lineBreakMode = .byWordWrapping
+
+        dragHoldSlider.target = self
+        dragHoldSlider.action = #selector(dragHoldSliderChanged(_:))
+        dragHoldSlider.isContinuous = true
+        dragHoldSlider.translatesAutoresizingMaskIntoConstraints = false
+        dragHoldSlider.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        dragHoldValue.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        dragHoldValue.translatesAutoresizingMaskIntoConstraints = false
+        dragHoldValue.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        let dragHoldTitle = loc("三指拖移读秒", "Three-Finger Drag Hold Time")
+        dragHoldTitle.translatesAutoresizingMaskIntoConstraints = false
+        dragHoldTitle.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        dragHoldTitle.maximumNumberOfLines = 3
+        dragHoldTitle.lineBreakMode = .byWordWrapping
+        let dragHoldHint = loc("按住按键 3 且滚球不动，指针旁的圆圈读满此时长后进入拖动模式；进入后不用再按住按键 3，拖动模式会一直保持，直接滚球即可拖动，再按一下按键 3 放下并退出。读满前松开 = 短按，读满前滚球 = 原来的滑动手势。拖动后点窗口右上角「保存」生效。",
+                               "Hold button 3 with the ball still: when the ring beside the pointer fills after this time, drag mode starts. After that you don't need to keep holding button 3: drag mode stays on, roll the ball to drag, and press button 3 again to drop and exit. Release before it fills = short press; roll before it fills = the usual swipe. Click Save at the top right to apply.",
+                               size: 11, color: .tertiaryLabelColor)
+        dragHoldHint.maximumNumberOfLines = 4
+        dragHoldHint.lineBreakMode = .byWordWrapping
+
         let stack = vstack([
             title1,
             hstack([loc("手势引擎", "Gesture Engine"), enginePopup]),
@@ -566,6 +683,10 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
             title4,
             sliderRow("doubleTap", title: ("双击判定窗口", "Double-Tap Window"), min: 100, max: 350, unit: "ms", hint: ("两下之间最长间隔", "Longest gap between two taps")),
             sliderRow("drag", title: ("拖拽触发阈值", "Drag Threshold"), min: 8, max: 40, unit: "px", hint: ("滚球移动超过此距离才算拖动", "Rolling farther than this counts as a drag")),
+            hstack([longLeftTitle, longLeftSlider, longLeftValue], spacing: 8),
+            hstack([spacerView(130), longLeftHint], spacing: 8),
+            hstack([dragHoldTitle, dragHoldSlider, dragHoldValue], spacing: 8),
+            hstack([spacerView(130), dragHoldHint], spacing: 8),
             separator(),
             hstack([openConfig, reveal, loc("高级用户可直接编辑配置文件", "Advanced users can edit the config file directly", size: 11, color: .secondaryLabelColor)]),
         ], spacing: 9)
@@ -605,6 +726,8 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
     /// 配置变化（本窗口修改、菜单切换预设或外部编辑 config.json）后刷新
     func configDidChange() {
         guard built, window?.isVisible == true else { return }
+        // 外部改动（菜单切换预设、手动编辑 config.json）：没有未保存修改时同步草稿
+        if draft == nil || !isDirty { draft = savedConfig }
         refreshAll()
     }
 
@@ -647,6 +770,37 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         setSlider("rotation", abs(c.rotationSensitivity))
         setSlider("doubleTap", c.doubleTapIntervalMs)
         setSlider("drag", c.dragThresholdPx)
+        longLeftSlider.doubleValue = c.longLeftSwipeDurationMs
+        longLeftValue.stringValue = "\(Int(c.longLeftSwipeDurationMs.rounded())) ms"
+        dragHoldSlider.doubleValue = Self.clampDragHold(c.threeFingerDragHoldSeconds)
+        dragHoldValue.stringValue = String(format: "%.1f s", Self.clampDragHold(c.threeFingerDragHoldSeconds))
+        updateSaveStatus()
+    }
+
+    @objc private func longLeftSliderChanged(_ sender: NSSlider) {
+        let v = (sender.doubleValue / 10).rounded() * 10
+        sender.doubleValue = v
+        var d = draft ?? savedConfig
+        d.longLeftSwipeDurationMs = v
+        draft = d
+        longLeftValue.stringValue = "\(Int(v)) ms"
+        saveStatus.stringValue = ""
+        updateSaveStatus()
+    }
+
+    private static func clampDragHold(_ v: Double) -> Double {
+        v.isFinite ? min(3.0, max(0.3, v)) : 0.8
+    }
+
+    @objc private func dragHoldSliderChanged(_ sender: NSSlider) {
+        let v = (sender.doubleValue * 10).rounded() / 10
+        sender.doubleValue = v
+        var d = draft ?? savedConfig
+        d.threeFingerDragHoldSeconds = v
+        draft = d
+        dragHoldValue.stringValue = String(format: "%.1f s", v)
+        saveStatus.stringValue = ""
+        updateSaveStatus()
     }
 
     private func setSlider(_ key: String, _ value: Double) {
@@ -742,7 +896,7 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
 
     /// 修改按键映射并标记为自定义
     private func updateButtons(_ mutate: (inout [ButtonMapping]) -> Void) {
-        ConfigManager.shared.update { c in
+        editDraft { c in
             let before = c.buttons
             mutate(&c.buttons)
             if c.buttons != before { c.activePreset = .custom }
@@ -772,8 +926,7 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         if p == config.activePreset { refreshAll(); return }
         if p == .custom {
             // 切换为自定义：保留当前按键作为起点
-            ConfigManager.shared.update { $0.activePreset = .custom }
-            refreshAll()
+            editDraft { $0.activePreset = .custom }
             return
         }
         let alert = NSAlert()
@@ -782,7 +935,10 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         alert.addButton(withTitle: L("切换", "Switch"))
         alert.addButton(withTitle: L("取消", "Cancel"))
         if alert.runModal() == .alertFirstButtonReturn {
-            ConfigManager.shared.switchPreset(p)
+            editDraft { c in
+                c.activePreset = p
+                c.buttons = PresetLibrary.buttons(for: p)
+            }
             selectedNumber = nil
         }
         refreshAll()
@@ -799,7 +955,10 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         alert.addButton(withTitle: L("重置", "Reset"))
         alert.addButton(withTitle: L("取消", "Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        ConfigManager.shared.switchPreset(target)
+        editDraft { c in
+            c.activePreset = target
+            c.buttons = PresetLibrary.buttons(for: target)
+        }
         selectedNumber = nil
         refreshAll()
     }
@@ -868,21 +1027,21 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
     @objc private func engineChanged() {
         guard !refreshing, let raw = enginePopup.selectedItem?.representedObject as? String,
               let m = GestureEngineMode(rawValue: raw) else { return }
-        ConfigManager.shared.update { $0.gestureEngine = m }
+        editDraft { $0.gestureEngine = m }
     }
 
     @objc private func toggleChanged(_ sender: NSButton) {
         let on = sender.state == .on
         if sender === naturalSwitch {
-            ConfigManager.shared.update { $0.naturalSwipeDirection = on }
+            editDraft { $0.naturalSwipeDirection = on }
         } else if sender === lockSwitch {
-            ConfigManager.shared.update { $0.lockCursorDuringGesture = on }
+            editDraft { $0.lockCursorDuringGesture = on }
         }
     }
 
     @objc private func reverseRotationChanged() {
         let reverse = reverseRotation.state == .on
-        ConfigManager.shared.update { c in
+        editDraft { c in
             let mag = max(0.1, abs(c.rotationSensitivity))
             c.rotationSensitivity = reverse ? -mag : mag
         }
@@ -893,7 +1052,7 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         var v = sender.doubleValue
         if key == "doubleTap" || key == "drag" { v = v.rounded() }
         else { v = (v * 20).rounded() / 20 }
-        ConfigManager.shared.update { c in
+        editDraft { c in
             switch key {
             case "swipe": c.swipeSensitivity = v
             case "zoom": c.zoomSensitivity = v
@@ -1006,18 +1165,9 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
 
     func windowWillClose(_ notification: Notification) {
         if EventInterceptor.shared.isCapturingButton { EventInterceptor.shared.cancelButtonCapture() }
-        // 关闭前保存正在编辑的名称
-        if let n = selectedNumber, nameField.currentEditor() != nil,
-           let m = config.buttons.first(where: { $0.buttonNumber == n }),
-           PresetLibrary.displayLabel(m.label, buttonNumber: n) != nameField.stringValue {
-            let text = nameField.stringValue
-            ConfigManager.shared.update { c in
-                if let i = c.buttons.firstIndex(where: { $0.buttonNumber == n }) {
-                    c.buttons[i].label = text
-                    c.activePreset = .custom
-                }
-            }
-        }
+        // 关闭窗口时丢弃未保存的修改：草稿从未写入，已保存配置和运行中的手势保持原样
+        window?.makeFirstResponder(nil)
+        discardDraft()
     }
 
     func windowDidResignKey(_ notification: Notification) {

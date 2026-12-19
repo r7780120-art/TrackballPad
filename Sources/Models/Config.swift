@@ -176,6 +176,11 @@ struct AppConfig: Codable, Equatable {
     var doubleTapIntervalMs: Double
     /// 双指旋转灵敏度（负数 = 反转旋转方向）
     var rotationSensitivity: Double
+    /// 按住某个键向左滚球：左滚动作是“后退”时，从左滚被识别（越过 dragThresholdPx）起持续超过这个毫秒数再松手，
+    /// 改为打开通知中心（而不是后退）。更早松手仍然是后退。
+    var longLeftSwipeDurationMs: Double
+    /// 按键 3 长按读秒进入拖动模式所需的时长（秒），范围 0.3...3.0，默认 0.8
+    var threeFingerDragHoldSeconds: Double
     /// 界面语言（system = 跟随系统）
     var language: AppLanguage
     var buttons: [ButtonMapping]
@@ -194,6 +199,8 @@ struct AppConfig: Codable, Equatable {
             doubleTapIntervalMs: 180.0,
             rotationSensitivity: 1.0,
             buttons: [])
+        c.longLeftSwipeDurationMs = 270.0
+        c.threeFingerDragHoldSeconds = 0.8
         c.language = .system
         c.buttons = PresetLibrary.buttons(for: .aFourFingerFull)
         return c
@@ -207,6 +214,8 @@ struct AppConfig: Codable, Equatable {
         case activePreset, gestureEngine, dragThresholdPx, swipeSensitivity, zoomSensitivity
         case lockCursorDuringGesture, naturalSwipeDirection, fullSwipeDistancePx, scrollTriggerTicks, buttons
         case doubleTapIntervalMs, rotationSensitivity
+        case longLeftSwipeDurationMs
+        case threeFingerDragHoldSeconds
         case language
     }
 
@@ -225,6 +234,8 @@ struct AppConfig: Codable, Equatable {
         self.scrollTriggerTicks = scrollTriggerTicks
         self.doubleTapIntervalMs = doubleTapIntervalMs
         self.rotationSensitivity = rotationSensitivity
+        self.longLeftSwipeDurationMs = 270.0
+        self.threeFingerDragHoldSeconds = 0.8
         self.language = .system
         self.buttons = buttons
     }
@@ -243,6 +254,8 @@ struct AppConfig: Codable, Equatable {
         scrollTriggerTicks = (try? c.decodeIfPresent(Double.self, forKey: .scrollTriggerTicks)) ?? d.scrollTriggerTicks
         doubleTapIntervalMs = (try? c.decodeIfPresent(Double.self, forKey: .doubleTapIntervalMs)) ?? d.doubleTapIntervalMs
         rotationSensitivity = (try? c.decodeIfPresent(Double.self, forKey: .rotationSensitivity)) ?? d.rotationSensitivity
+        longLeftSwipeDurationMs = (try? c.decodeIfPresent(Double.self, forKey: .longLeftSwipeDurationMs)) ?? 270.0
+        threeFingerDragHoldSeconds = (try? c.decodeIfPresent(Double.self, forKey: .threeFingerDragHoldSeconds)) ?? 0.8
         language = (try? c.decodeIfPresent(AppLanguage.self, forKey: .language)) ?? .system
         buttons = (try? c.decodeIfPresent([ButtonMapping].self, forKey: .buttons)) ?? PresetLibrary.buttons(for: activePreset)
         if buttons.isEmpty { buttons = PresetLibrary.buttons(for: .aFourFingerFull) }
