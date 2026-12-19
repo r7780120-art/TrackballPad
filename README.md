@@ -1,143 +1,142 @@
 <div align="center">
-  <img src="Resources/AppIcon.png" alt="TrackballPad 图标" width="128">
+  <img src="Resources/AppIcon.png" alt="TrackballPad icon" width="128">
 
   <h1>TrackballPad</h1>
 
-  <p><b>让轨迹球拥有妙控板的手感。</b><br>
-  用 Kensington SlimBlade Pro 等 4 键轨迹球，模拟 macOS 妙控板的 1～4 指手势。</p>
+  <p><b>Give your trackball the feel of a Magic Trackpad.</b><br>
+  Turn a 4-button trackball such as the Kensington SlimBlade Pro into a macOS trackpad with 1–4 finger gestures.</p>
 
-  <p><a href="README_EN.md">English</a> · <a href="#快速开始">快速开始</a> · <a href="#方案-a默认四指完整妙控板方案">按键方案</a> · <a href="#自定义配置">自定义配置</a> · <a href="#适配硬件">适配硬件</a> · <a href="#技术限制">技术限制</a></p>
+  <p><b>English</b> | <a href="README_CN.md">简体中文</a></p>
+  <p><a href="#quick-start">Quick Start</a> · <a href="#preset-a-default-full-four-finger-trackpad-layout">Presets</a> · <a href="#configuration">Configuration</a> · <a href="#supported-hardware">Supported Hardware</a> · <a href="#technical-limitations">Limitations</a></p>
 </div>
 
 ---
 
-## ✨ 亮点
+## ✨ Highlights
 
-- **纯 Swift，零第三方依赖**：只用 Swift + AppKit + CoreGraphics + Carbon，一条 `./build.sh` 即可编译，菜单栏常驻，不占 Dock。
-- **原生跟手的妙控板手势**：`native_smooth` 模式直接注入 macOS 原生手势事件，切桌面、调度中心、缩放、旋转都跟着手实时滑动；如遇兼容问题可切换到最稳定的 `shortcut_trigger` 快捷键模式。
-- **为 4 键轨迹球而生**：把「按几号键」对应成「几根手指」，按住 + 滚球相当于滑动，按住 + 扭球相当于旋转 / 捏合，短按 = 轻点。
-- **支持 macOS 26 与 macOS 27**：macOS 27 起 Dock 改读 CGEvent 内嵌的 IOHIDEvent，TrackballPad 通过内置的 **Private HID Bridge** 在运行时自动适配；私有接口不可用时自动退回快捷键方式。
-- **三套预设 + 完全可自定义**：菜单栏一键切换方案，或直接编辑 `config.json`，保存后自动热重载。
+- **Pure Swift, zero third-party dependencies.** Built with Swift, AppKit, CoreGraphics and Carbon only; one `./build.sh` compiles it. Lives in the menu bar, never in the Dock.
+- **Native, finger-following trackpad gestures.** The `native_smooth` engine injects macOS's native gesture events, so switching Spaces, Mission Control, zoom and rotation follow your hand in real time. The `shortcut_trigger` engine is the most compatible fallback.
+- **Designed for 4-button trackballs.** Button *N* acts like *N* fingers: hold + roll the ball to swipe, hold + twist the ball to rotate or pinch, and a short press counts as a tap.
+- **Supports macOS 26 and macOS 27.** From macOS 27 the Dock reads an IOHIDEvent embedded in the CGEvent; TrackballPad adapts at runtime through its built-in **Private HID Bridge**, and falls back to shortcuts if private APIs are unavailable.
+- **Three presets, fully customizable.** Switch presets from the menu bar, or edit `config.json`, which hot-reloads on save.
 
-## 🖱️ 适配硬件
+## 🖱️ Supported Hardware
 
-- **主要测试设备：Kensington SlimBlade Pro**：4 个独立按键 + 轨迹球 + 水平扭球滚动。三套预设都是围绕它设计的。
-- **其他轨迹球 / 多键鼠标**：原理上适用于任何兼容 macOS、能发出标准鼠标按键和滚动事件的多键轨迹球或鼠标（例如 Kensington Expert Mouse 等），通过调整 `config.json` 即可使用。需要注意：
-  - 方案 A 的四指完整布局需要 **4 个独立按键**；
-  - 扭球旋转（以及方案 B / C 的扭球缩放）需要设备提供**滚轮 / 扭球滚动**输入；按键较少的设备可以改用方案 B，或自行删减映射。
-- **厂商驱动软件**：如果 Kensington Konnect、KensingtonWorks、Konductor 等厂商软件把按键 3 / 4 改成了宏、快捷键或「禁用」，TrackballPad 就收不到标准的鼠标按键事件。请在厂商软件中把这些按键恢复为**标准鼠标按键**（如中键 / 第 4 键），TrackballPad 才能拦截它们。
+- **Primary tested device: Kensington SlimBlade Pro**, with 4 independent buttons, a trackball, and horizontal twist-to-scroll. All three presets are designed around it.
+- **Other trackballs and multi-button mice:** in principle, TrackballPad works with any macOS-compatible multi-button trackball or mouse that sends standard mouse button and scroll events (for example the Kensington Expert Mouse), by adjusting `config.json`. Keep in mind:
+  - Preset A's full four-finger layout expects **4 distinct buttons**;
+  - twist-to-rotate (and twist-to-zoom in Presets B and C) expects a **scroll-wheel / twist-to-scroll** input. Devices with fewer buttons can use Preset B or a trimmed-down custom mapping.
+- **Vendor software:** if vendor software such as Kensington Konnect, KensingtonWorks, or Konductor remaps buttons 3 / 4 to macros, shortcuts, or "disabled", TrackballPad never receives standard mouse button events for them. Set those buttons back to **standard mouse buttons** (e.g. middle click / button 4) in the vendor software so TrackballPad can intercept them.
 
-## 🎛️ 方案 A（默认：四指完整妙控板方案）
+## 🎛️ Preset A (default: full four-finger trackpad layout)
 
-按「几指就按几号键」的方式，完整还原妙控板的操作逻辑。
+Mirrors the Magic Trackpad: the button you hold maps to the number of fingers.
 
-| 按键 | 对应 | 操作 | 效果 |
+| Button | Fingers | Action | Result |
 |---|---|---|---|
-| **按键 1** | 单指 | 短按 / 按住拖动 | 左键点击 / 拖拽 |
-| **按键 2** | 双指 | 短按 | 右键 |
-| | | 快速双击 | **智能缩放**（放大 / 还原） |
-| | | 按住 + 左右滚球 | 前进 / 后退 |
-| | | 按住 + 上下滚球 | **双指缩放**（上推放大、下拉缩小） |
-| | | 按住 + 扭球 | **双指旋转**（连续跟手） |
-| **按键 3** | 三指 | 短按 | **查词典 / 预览链接**（⌃⌘D） |
-| | | 按住 + 左右滚球 | 左右切换桌面 |
-| | | 按住 + 向上滚球 | 调度中心 |
-| | | 按住 + 向下滚球 | 应用窗口（App Exposé） |
-| **按键 4** | 四指 | 短按 | 无（可自行绑定，例如鼠标中键） |
-| | | 按住 + 向上滚球 | 显示桌面 |
-| | | 按住 + 向下滚球 | 启动台 |
-| | | 按住 + 向左滚球 | 通知中心 |
+| **Button 1** | 1 finger | Short press / hold and drag | Left click / drag |
+| **Button 2** | 2 fingers | Short press | Right click |
+| | | Double tap | **Smart zoom** |
+| | | Hold + roll left / right | Back / Forward |
+| | | Hold + roll up / down | **Pinch zoom** (up = zoom in, down = zoom out) |
+| | | Hold + twist | **Rotate** (continuous, follows the twist) |
+| **Button 3** | 3 fingers | Short press | **Look Up / preview link** (⌃⌘D) |
+| | | Hold + roll left / right | Switch Spaces |
+| | | Hold + roll up | Mission Control |
+| | | Hold + roll down | App Exposé |
+| **Button 4** | 4 fingers | Short press | Unassigned (bind anything, e.g. middle click) |
+| | | Hold + roll up | Show Desktop |
+| | | Hold + roll down | Launchpad |
+| | | Hold + roll left | Notification Center |
 
-> 💡 双击按键 2 的判定窗口为 180 ms，因此单击右键会多等约 0.18 秒来判断是否双击。介意的话可以把智能缩放改绑到按键 4 短按。
+> 💡 The double-tap window for Button 2 is 180 ms, so a single right click waits about 0.18 s to rule out a double tap. If that bothers you, move smart zoom to a short press of Button 4.
 
-### 其他预设
+### Other presets
 
-- **方案 B · 单键极简流**（`B_single_button`）：按键 2 短按 = 右键，按住拖动 = 三指手势（上 = 调度中心、下 = 应用窗口、左右 = 切桌面），按住扭球 = 缩放；按键 3 短按 = 中键，拖动上 / 下 = 显示桌面 / 启动台；按键 4 拖动左 / 右 = 后退 / 前进。
-- **方案 C · 双上键分层**（`C_dual_top_layered`）：按键 1 / 2 保持普通左键 / 右键；按键 3（通常左上）短按 = 中键，按住滚球 = 三指手势；按键 4（通常右上）按住滚球上 / 下 = 显示桌面 / 启动台，左 / 右 = 后退 / 前进，扭球 = 缩放。
+- **Preset B · Single-button minimal** (`B_single_button`): Button 2 short press = right click, hold and roll = three-finger gestures (up = Mission Control, down = App Exposé, left/right = Spaces), hold + twist = zoom. Button 3 short press = middle click, roll up/down = Show Desktop / Launchpad. Button 4 roll left/right = Back / Forward.
+- **Preset C · Dual top-button layered** (`C_dual_top_layered`): Buttons 1 and 2 stay normal left/right click. Button 3 (usually top-left) short press = middle click, hold + roll = three-finger gestures. Button 4 (usually top-right) roll up/down = Show Desktop / Launchpad, left/right = Back / Forward, twist = zoom.
 
-在菜单栏图标 › **预设方案** 中随时切换。
+Switch presets anytime from the menu bar icon › **预设方案** (Presets).
 
-## 🚀 快速开始
+## 🚀 Quick Start
 
-### 从源码编译
+### Build from source
 
-需要 macOS 12 或更高版本，以及 Xcode 或 Xcode 命令行工具（`xcode-select --install`）：
+Requires macOS 12 or later and Xcode or the Xcode Command Line Tools (`xcode-select --install`):
 
 ```bash
 git clone https://github.com/r7780120-art/TrackballPad.git
 cd TrackballPad
-./build.sh                                  # 生成 ./dist-app/TrackballPad.app
+./build.sh                                  # builds ./dist-app/TrackballPad.app
 cp -R dist-app/TrackballPad.app /Applications/
 open /Applications/TrackballPad.app
 ```
 
-编译脚本会自动用 `Resources/AppIcon.png` 生成应用图标，并进行本地签名（ad-hoc）。
+The build script generates the app icon from `Resources/AppIcon.png` and applies an ad-hoc signature.
 
-### 权限设置
+### Permissions
 
-1. 首次启动时 macOS 会请求权限。请在系统设置中为 **TrackballPad** 打开授权：
-   - **macOS 26 及以前**：系统设置 › 隐私与安全性 › **辅助功能**
-   - **macOS 27**：原来的「辅助功能」已更名为 **隐私与安全性 › 设备控制和数据访问**
-2. 未授权时程序每 2 秒自动重试，授权后无需重启。菜单栏图标中会显示当前权限状态。
-3. 每次重新编译后签名会变化，如果手势突然失效，把 TrackballPad 的权限开关**关掉再打开**一次即可。
-4. 菜单栏 › **打开「按键编号侦测」窗口**，依次按下 4 个按键，确认编号（1 = 左键，2 = 右键，3 / 4 = 另外两个键）。若左上 / 右上不是 3 / 4，在 `config.json` 中修改对应的 `buttonNumber`。
+1. On first launch macOS asks for permission. Enable **TrackballPad** in System Settings:
+   - **macOS 26 and earlier**: System Settings › Privacy & Security › **Accessibility**
+   - **macOS 27**: Accessibility has moved to **Privacy & Security › Device Control and Data Access** (设备控制和数据访问)
+2. Until permission is granted the app retries every 2 seconds; no restart is needed afterwards. The menu bar shows the current permission status.
+3. Rebuilding changes the signature. If gestures suddenly stop working, toggle TrackballPad's permission **off and on again**.
+4. Open the button inspector from the menu bar (「按键编号侦测」) and press each of the 4 buttons to confirm their numbers (1 = left click, 2 = right click, 3 / 4 = the other two). If your top buttons are numbered differently, change `buttonNumber` in `config.json`.
 
-> 💡 **应用窗口（App Exposé）没有反应？** 系统需要开启对应的触控板手势。可在终端执行：
+> 💡 **App Exposé does nothing?** macOS needs the matching trackpad gesture enabled:
 > ```bash
 > defaults write com.apple.dock showAppExposeGestureEnabled -bool true
 > killall Dock
 > ```
 
-## ⚙️ 自定义配置
-
-配置文件位于：
+## ⚙️ Configuration
 
 ```
 ~/Library/Application Support/TrackballPad/config.json
 ```
 
-首次启动自动生成。直接编辑并保存即可**自动重新加载**，也可以用菜单栏 › **重新加载配置**。
+Created on first launch. Save the file and it **reloads automatically**, or use **重新加载配置** (Reload config) from the menu bar.
 
-| 字段 | 默认值 | 说明 |
+| Key | Default | Description |
 |---|---|---|
-| `activePreset` | `A_four_finger_full` | 当前方案：`A_four_finger_full` / `B_single_button` / `C_dual_top_layered`，手动修改按键后显示为 `custom` |
-| `gestureEngine` | `native_smooth` | `native_smooth`（原生跟手动画）或 `shortcut_trigger`（快捷键触发，最稳定） |
-| `doubleTapIntervalMs` | `180` | 判定「短按两下」的最长间隔（毫秒），只影响配置了 `doubleTapAction` 的按键 |
-| `rotationSensitivity` | `1.0` | 双指旋转灵敏度；填**负数**可反转旋转方向 |
-| `dragThresholdPx` | `18` | 按住后移动超过多少像素才算滚球手势，否则算短按 |
-| `swipeSensitivity` | `1.0` | 滑动灵敏度 |
-| `zoomSensitivity` | `1.0` | 缩放灵敏度 |
-| `fullSwipeDistancePx` | `320` | 大约滚动多少像素完成一次桌面切换 |
-| `scrollTriggerTicks` | `3` | 快捷键模式下扭球累计多少触发一次缩放 |
-| `lockCursorDuringGesture` | `true` | 手势期间指针保持不动 |
-| `naturalSwipeDirection` | `true` | 滑动方向反了就改成 `false` |
+| `activePreset` | `A_four_finger_full` | `A_four_finger_full` / `B_single_button` / `C_dual_top_layered`; shows `custom` after manual button edits |
+| `gestureEngine` | `native_smooth` | `native_smooth` (native animated gestures) or `shortcut_trigger` (shortcut fallback, most compatible) |
+| `doubleTapIntervalMs` | `180` | Maximum gap (ms) between two short presses to count as a double tap; only affects buttons with a `doubleTapAction` |
+| `rotationSensitivity` | `1.0` | Rotation sensitivity; a **negative** value reverses the rotation direction |
+| `dragThresholdPx` | `18` | Pixels the ball must move while held before it counts as a gesture rather than a short press |
+| `swipeSensitivity` | `1.0` | Swipe sensitivity |
+| `zoomSensitivity` | `1.0` | Zoom sensitivity |
+| `fullSwipeDistancePx` | `320` | Approximate roll distance (px) for a full Space switch |
+| `scrollTriggerTicks` | `3` | Twist amount that triggers one zoom step in shortcut mode |
+| `lockCursorDuringGesture` | `true` | Keep the pointer still during gestures |
+| `naturalSwipeDirection` | `true` | Set to `false` if swipe directions are reversed |
 
-每个按键可配置：`shortPressAction`、`doubleTapAction`、`dragUp` / `dragDown` / `dragLeft` / `dragRight`（按住 + 滚球）、`holdScrollUp` / `holdScrollDown`（按住 + 扭球）。
+Per button: `shortPressAction`, `doubleTapAction`, `dragUp` / `dragDown` / `dragLeft` / `dragRight` (hold + roll), `holdScrollUp` / `holdScrollDown` (hold + twist).
 
-可用动作：`none`、`passthrough`、`left_click`、`right_click`、`middle_click`、`spaces_left`、`spaces_right`、`mission_control`、`app_expose`、`show_desktop`、`launchpad`、`notification_center`、`back`、`forward`、`zoom_in`、`zoom_out`、`smart_zoom`、`rotate`、`look_up`。
+Available actions: `none`, `passthrough`, `left_click`, `right_click`, `middle_click`, `spaces_left`, `spaces_right`, `mission_control`, `app_expose`, `show_desktop`, `launchpad`, `notification_center`, `back`, `forward`, `zoom_in`, `zoom_out`, `smart_zoom`, `rotate`, `look_up`.
 
-## 🔧 实现说明
+## 🔧 How it works
 
-- 通过 `CGEventTap` 拦截按键、移动和滚轮事件，状态机为 `idle → pressed → draggingGesture`。
-- 配置了手势的按键按下时先拦截；松手时若未超过阈值，则补发原本的点击。补发事件带有 `eventSourceUserData` 标记，不会被重复拦截。
-- 未配置手势的按键（如左键）完全放行，不影响正常点击和拖拽。
-- 原生 DockSwipe：macOS 26 及以前使用 CGEvent 私有字段（事件类型 29 + 30，字段 110 / 123 / 124 / 132 等）；macOS 27 起改用 Private HID Bridge，通过 `IOHIDEventCreate` 与 `SLEventSetIOHIDEvent` 构造内嵌 IOHIDEvent 的事件。
-- 缩放使用 Magnify 事件（类型 29，子类型 8）；旋转使用 Rotation 事件（子类型 5）；智能缩放使用 ZoomToggle 事件（子类型 22）；前进 / 后退使用导航轻扫事件（子类型 16）；查词典发送 ⌃⌘D。
-- 通知中心通过模拟点击菜单栏右上角的日期时间打开。
+- A `CGEventTap` intercepts button, movement and scroll events, with the state machine `idle → pressed → draggingGesture`.
+- Buttons with gestures are intercepted on press; if the threshold isn't crossed, the original click is re-posted on release. Re-posted events carry an `eventSourceUserData` marker so they aren't intercepted again.
+- Buttons without gestures (e.g. left click) pass through untouched, so normal clicking and dragging are unaffected.
+- Native DockSwipe: on macOS 26 and earlier, private CGEvent fields are used (event types 29 + 30, fields 110 / 123 / 124 / 132, etc.). On macOS 27+, the Private HID Bridge builds events with an embedded IOHIDEvent via `IOHIDEventCreate` and `SLEventSetIOHIDEvent`.
+- Zoom uses Magnify events (type 29, subtype 8); rotation uses Rotation events (subtype 5); smart zoom uses ZoomToggle events (subtype 22); back/forward use navigation swipe events (subtype 16); Look Up sends ⌃⌘D.
+- Notification Center is opened by simulating a click on the date and time in the top-right menu bar.
 
-## ⚠️ 技术限制
+## ⚠️ Technical Limitations
 
-TrackballPad 完全运行在**用户空间**：通过 `CGEventTap` 拦截输入，再合成 macOS `CGEvent`、私有 `IOHIDEvent` 以及 SkyLight 手势事件来模拟妙控板。它**不是**内核扩展，也**不是** DriverKit 虚拟妙控板驱动。因此有以下实际限制：
+TrackballPad runs entirely in **user space**: it intercepts input with `CGEventTap` and synthesizes macOS `CGEvent`, private `IOHIDEvent`, and SkyLight gesture events to imitate a trackpad. It is **not** a kernel extension and **not** a DriverKit virtual Magic Trackpad driver. This has practical consequences:
 
-- **部分场景无法生效**：锁屏界面、登录窗口、管理员授权（提权）弹窗中不生效；macOS 开启**安全输入（Secure Input）**时（例如正在密码框中输入）也可能无法拦截按键。
-- **需要权限**：必须授予 macOS 辅助功能权限（macOS 27 中文界面已更名为「隐私与安全性 → 设备控制和数据访问」）。重新编译后签名会变化，需要把权限开关**关掉再打开**一次。
-- **依赖私有接口**：`native_smooth` 模式依赖未公开的 macOS HID / DockSwipe 事件字段，未来的 macOS 大版本更新可能导致跟手手势失效；此时可切换到内置的 `shortcut_trigger` 快捷键模式。
-- **不是真正的多点触控硬件**：无法模拟 Force Touch 或触控板的多点触控表面。查词典通过 macOS 的 `Control + Command + D` 快捷键实现；双指双击智能缩放会让按键 2 的右键多出一个可配置的判定窗口（约 180 ms，由 `doubleTapIntervalMs` 控制）。
+- **Some contexts are out of reach:** it does not work on the Lock Screen, the Login Window, or administrator elevation prompts, and it may not intercept buttons while macOS **Secure Input** is active (e.g. while typing in a password field).
+- **Permission required:** macOS Accessibility permission must be granted (in the macOS 27 Chinese UI this is now 「隐私与安全性 → 设备控制和数据访问」, Device Control and Data Access). Rebuilding re-signs the app ad hoc, so the permission has to be toggled **off and on again**.
+- **Private APIs:** `native_smooth` relies on undocumented macOS HID / DockSwipe event fields, so a future major macOS update could break smooth gestures. The built-in `shortcut_trigger` fallback mode covers that case.
+- **No real multi-touch hardware:** Force Touch and a multi-touch surface are not emulated. Look Up uses macOS's `Control + Command + D` shortcut, and two-finger double-tap Smart Zoom adds a configurable right-click disambiguation window on Button 2 (about 180 ms, set by `doubleTapIntervalMs`).
 
-## 🙏 致谢
+## 🙏 Acknowledgments
 
-私有手势事件格式与 macOS 27 HID 适配的思路，参考了开源项目 [Mac Mouse Fix](https://github.com/noah-nuebling/mac-mouse-fix) 的公开实现，感谢其作者与社区。
+The private gesture event formats and the macOS 27 HID approach are inspired by the public implementation of [Mac Mouse Fix](https://github.com/noah-nuebling/mac-mouse-fix). Thanks to its author and community.
 
-## 📄 许可证
+## 📄 License
 
 [MIT License](LICENSE) © 2026 r7780120-art
