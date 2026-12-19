@@ -1,0 +1,36 @@
+# macOS
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+
+# Build output
+.build/
+build/
+dist-app/
+DerivedData/
+*.app/
+*.icns
+*.dSYM/
+*.o
+
+# Packages
+*.dmg
+*.zip
+*.pkg
+
+# Swift Package Manager / Xcode user data
+.swiftpm/
+Package.resolved
+xcuserdata/
+*.xcuserstate
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# Keep sources and the app icon
+!Resources/
+!Resources/AppIcon.png
+!Sources/
