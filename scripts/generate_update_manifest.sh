@@ -15,6 +15,13 @@ fi
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
 rm -f "$ZIP"
 /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+B64="$ROOT/dist-app/TrackballPad.app.zip.b64.txt"
+rm -f "$B64"
+python3 - "$ZIP" "$B64" << 'B64EOF'
+import base64, sys
+with open(sys.argv[1], "rb") as src, open(sys.argv[2], "wb") as dst:
+    dst.write(base64.b64encode(src.read()))
+B64EOF
 SHA256="$(shasum -a 256 "$ZIP" | awk '{print $1}')"
 
 GITCODE_URL="${GITCODE_ZIP_URL:-}"

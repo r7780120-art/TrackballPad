@@ -503,7 +503,9 @@ final class UpdateManager {
             return
         }
         let candidate = candidates[index]
-        let destZip = destinationDir.appendingPathComponent("TrackballPad.app.zip")
+        let lowerPath = candidate.url.path.lowercased()
+        let isBase64 = lowerPath.hasSuffix(".b64.txt") || lowerPath.hasSuffix(".b64")
+        let destZip = destinationDir.appendingPathComponent(isBase64 ? "TrackballPad.app.zip.b64.txt" : "TrackballPad.app.zip")
 
         ensureProgressWindow().updateProgress(
             title: L("发现新版本 v\(manifest.version)，正在更新…", "Updating to v\(manifest.version)…"),
@@ -554,13 +556,43 @@ final class UpdateManager {
         let fm = FileManager.default
         let expectedHash = manifest.sha256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        // 1. 校验 SHA-256
-        guard let zipData = try? Data(contentsOf: zipURL) else {
-            cleanupAndFail(sessionDir: sessionDir,
-                           message: L("无法读取已下载的更新包。", "Could not read the downloaded update package."),
-                           manifest: manifest)
-            return
+        // 0. 若下载的是纯文本 base64 包（如 GitCode 镜像），先本地还原为 .zip
+        let lowerZipPath = zipURL.path.lowercased()
+        let actualZipURL: URL
+        let zipData: Data
+        if lowerZipPath.hasSuffix(".b64.txt") || lowerZipPath.hasSuffix(".b64") {
+            guard let rawData = try? Data(contentsOf: zipURL),
+                  let decoded = Data(base64Encoded: rawData, options: .ignoreUnknownCharacters) else {
+                cleanupAndFail(sessionDir: sessionDir,
+                               message: L("更新包解码失败，已自动清理临时文件。当前版本未受影响。",
+                                          "Failed to decode update package. Temporary files were cleaned up and your current app is untouched."),
+                               manifest: manifest)
+                return
+            }
+            let decodedURL = sessionDir.appendingPathComponent("TrackballPad.app.zip")
+            do {
+                try decoded.write(to: decodedURL, options: .atomic)
+            } catch {
+                cleanupAndFail(sessionDir: sessionDir,
+                               message: L("无法写入解码后的更新包。当前版本未受影响。",
+                                          "Failed to write decoded update package. Your current app is untouched."),
+                               manifest: manifest)
+                return
+            }
+            actualZipURL = decodedURL
+            zipData = decoded
+        } else {
+            guard let data = try? Data(contentsOf: zipURL) else {
+                cleanupAndFail(sessionDir: sessionDir,
+                               message: L("无法读取已下载的更新包。", "Could not read the downloaded update package."),
+                               manifest: manifest)
+                return
+            }
+            actualZipURL = zipURL
+            zipData = data
         }
+
+        // 1. 校验 SHA-256
         let actualHash = SHA256.hash(data: zipData).map { String(format: "%02x", $0) }.joined()
         guard actualHash == expectedHash else {
             cleanupAndFail(sessionDir: sessionDir,
@@ -582,7 +614,7 @@ final class UpdateManager {
             return
         }
 
-        guard runCommand("/usr/bin/ditto", ["-x", "-k", zipURL.path, extractDir.path]) == 0 else {
+        guard runCommand("/usr/bin/ditto", ["-x", "-k", actualZipURL.path, extractDir.path]) == 0 else {
             cleanupAndFail(sessionDir: sessionDir,
                            message: L("更新包解压失败，已自动清理临时文件。", "Failed to extract update package. Temporary files were cleaned up."),
                            manifest: manifest)
