@@ -29,6 +29,11 @@
     <key>TrackballPadGitHubURL</key>
     <string>https://github.com/r7780120-art/TrackballPad</string>
     <key>TrackballPadUpdateManifestURLs</key>
-    <dict/>
+    <dict>
+        <key>GitCode</key>
+        <string>https://raw.gitcode.com/r7780120/TrackballPad/raw/updates/latest.json</string>
+        <key>GitHub</key>
+        <string>https://raw.githubusercontent.com/r7780120-art/TrackballPad/updates/latest.json</string>
+    </dict>
 </dict>
 </plist>
