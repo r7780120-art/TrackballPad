@@ -1,9 +1,9 @@
 {
   "version": "1.2.0",
-  "sha256": "33bae3d5ef120be7520c7b0cb45a15a4d7c826e3a9862e231d38cb688d041356",
+  "sha256": "fae4771b735f39d21ed2c453f3ff0eec85170395fc195c5b5c0d10fbcef82013",
   "notes_zh": "新增对角线滚球手势（斜向连续缩放）、组合键（Beta，默认 60ms）、分应用配置与排除应用、自定义快捷键、配置导出/导入、底部保存栏、权限置灰只读保护、版本号显示与自动更新进度窗口；更新预设 A 默认布局。",
   "notes_en": "Added diagonal roll gestures (smooth diagonal pinch zoom), button chords (Beta, 60ms default), per-app profiles & excluded apps, custom shortcuts, JSON export/import, bottom Save bar, permission read-only lock, version display, and streamlined update progress window; updated Preset A defaults.",
   "gitcode_url": "",
-  "github_url": "",
+  "github_url": "https://raw.githubusercontent.com/r7780120-art/TrackballPad/updates/TrackballPad.app.zip",
   "release_page": "https://github.com/r7780120-art/TrackballPad/releases"
 }
