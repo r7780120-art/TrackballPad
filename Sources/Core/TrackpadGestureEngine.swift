@@ -237,7 +237,7 @@ final class TrackpadGestureEngine {
 
     // MARK: - 离散动作（松手时触发，或快捷键模式）
 
-    func perform(_ action: GestureAction) {
+    func perform(_ action: GestureAction, customShortcut: KeyboardShortcutAction? = nil) {
         switch action {
         case .none, .passthrough, .leftClick, .rightClick, .middleClick:
             return
@@ -261,6 +261,9 @@ final class TrackpadGestureEngine {
         case .lookUp:
             // 三指轻点：查词典 / 预览链接（与系统快捷键 Control+Command+D 相同）
             postKey(kVK_ANSI_D, flags: [.maskControl, .maskCommand])
+        case .customShortcut:
+            guard let s = customShortcut else { return }
+            postKey(s.keyCode, flags: s.cgFlags)
         }
     }
 

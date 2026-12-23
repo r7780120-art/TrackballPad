@@ -84,6 +84,25 @@ final class ConfigManager {
         onChange?(config)
     }
 
+    func setExcluded(_ bundleId: String, excluded: Bool) {
+        let id = bundleId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty, id != Bundle.main.bundleIdentifier else { return }
+        update { c in
+            if excluded {
+                if !c.excludedBundleIds.contains(id) {
+                    c.excludedBundleIds.append(id)
+                }
+            } else {
+                c.excludedBundleIds.removeAll { $0 == id }
+            }
+        }
+    }
+
+    func toggleExcluded(_ bundleId: String) {
+        let currentlyExcluded = config.isAppExcluded(bundleId)
+        setExcluded(bundleId, excluded: !currentlyExcluded)
+    }
+
     func reload() {
         load()
         onChange?(config)

@@ -16,7 +16,7 @@ final class EventInterceptor {
 
     enum State { case idle, pressed, draggingGesture, dragModeCountdown, dragMode }
 
-    enum DragAxis { case undetermined, horizontal, vertical }
+    enum DragAxis { case undetermined, horizontal, vertical, upLeft, upRight, downLeft, downRight }
 
     private(set) var state: State = .idle
     private var tap: CFMachPort?
@@ -25,12 +25,42 @@ final class EventInterceptor {
     var enabled = true
     /// 通过快捷键切换启用 / 暂停后回调（参数为新的启用状态），用于同步菜单栏
     var onToggleEnabled: ((Bool) -> Void)?
+    /// 前台应用切换或排除状态变化时回调，用于同步菜单栏图标与提示
+    var onFrontmostAppChanged: (() -> Void)?
+
+    private(set) var frontmostBundleId: String?
+    private(set) var frontmostAppName: String?
+    private(set) var isCurrentAppExcluded: Bool = false
+    private var workspaceObserver: NSObjectProtocol?
 
     /// 切换手势启用状态；暂停时会干净地结束正在进行的手势
     func toggleEnabled() {
         enabled.toggle()
         if !enabled { cancelInFlightGesture() }
         onToggleEnabled?(enabled)
+    }
+
+    /// 配置或前台应用变化后重新计算当前应用是否被排除
+    func refreshExclusionState() {
+        if frontmostBundleId == nil {
+            let app = NSWorkspace.shared.frontmostApplication
+            frontmostBundleId = app?.bundleIdentifier
+            frontmostAppName = app?.localizedName
+        }
+        let excluded = config.isAppExcluded(frontmostBundleId)
+        let becameExcluded = excluded && !isCurrentAppExcluded
+        isCurrentAppExcluded = excluded
+        if becameExcluded { cancelInFlightGesture() }
+    }
+
+    private func updateFrontmostApp(_ app: NSRunningApplication?) {
+        frontmostBundleId = app?.bundleIdentifier
+        frontmostAppName = app?.localizedName
+        let excluded = config.isAppExcluded(frontmostBundleId)
+        let becameExcluded = excluded && !isCurrentAppExcluded
+        isCurrentAppExcluded = excluded
+        if becameExcluded { cancelInFlightGesture() }
+        onFrontmostAppChanged?()
     }
 
     private func cancelInFlightGesture() {
@@ -52,9 +82,35 @@ final class EventInterceptor {
         return mods == [.maskCommand, .maskControl]
     }
 
+    /// ⌃⌘⌫ ：全局切换排除 / 取消排除当前前台应用
+    private func isExcludeShortcut(_ event: CGEvent) -> Bool {
+        guard event.getIntegerValueField(.keyboardEventKeycode) == 51 else { return false }   // kVK_Delete (Backspace)
+        let mods = event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift])
+        return mods == [.maskCommand, .maskControl]
+    }
+
+    /// 切换当前前台应用的排除状态
+    func toggleExcludeFrontmostApp() {
+        let app = NSWorkspace.shared.frontmostApplication
+        guard let bundleId = app?.bundleIdentifier, !bundleId.isEmpty, bundleId != Bundle.main.bundleIdentifier else { return }
+        ConfigManager.shared.toggleExcluded(bundleId)
+        onFrontmostAppChanged?()
+    }
+
     // pressed 状态
-    private var activeButton = 0            // 1 起算
+    private var activeButton = 0            // 1 起算（单键或组合键首键）
+    private var activeButtons: Set<Int> = []
     private var activeMapping: ButtonMapping?
+    /// 实时记录当前按住的实体按键编号及其按下时间（用于严格“同时按下”的组合键判定）
+    private var heldButtons: Set<Int> = []
+    private var heldButtonTimes: [Int: TimeInterval] = [:]
+    /// 组合键各键之间允许的最大按下时间差（秒），从配置读取
+    private var chordSimultaneousWindow: TimeInterval {
+        max(0.0, config.chordSimultaneousWindowMs / 1000.0)
+    }
+    /// 仅记录“Down 事件确实被我们吞掉了”的按键；
+    /// 只有这里的按键在松开时才会被吞掉 Up，保证 macOS 永远不会因为 Down/Up 不配对而卡键。
+    private var swallowedDownButtons: Set<Int> = []
     private var anchor = CGPoint.zero
     private var pressLocation = CGPoint.zero
     private var accumX: Double = 0          // 从按下开始累计的位移（右为正）
@@ -75,12 +131,18 @@ final class EventInterceptor {
     private var liveDragZoom = false
     /// 拖动缩放的方向：dragUp 配成 zoom_out 时反转
     private var dragZoomSign: Double = 1
+    /// 拖动缩放的投影单位向量（竖直默认 (0, -1)，斜向为对应 45° 对角线单位向量）
+    private var dragZoomUnitX: Double = 0
+    private var dragZoomUnitY: Double = -1
 
     // 短按两下（双击）判定：只有配置了 doubleTapAction 的按键才会延迟单次短按
     private struct PendingTap {
         let button: Int
+        let buttons: Set<Int>
         let single: GestureAction
         let double: GestureAction
+        let singleShortcut: KeyboardShortcutAction?
+        let doubleShortcut: KeyboardShortcutAction?
         let location: CGPoint
         let clickCount: Int64
         let flags: CGEventFlags
@@ -114,17 +176,38 @@ final class EventInterceptor {
     var inspectorActive = false
 
     // MARK: 按键录制（绑定页用）
-    /// 录制中：下一个实体按键的编号会交给回调，而不会触发点击或手势
+    /// 快捷键录制中：为 true 时暂停拦截全局 ⌃⌘= / ⌃⌘⌫ 快捷键，避免录制冲突
+    var isCapturingShortcut = false
+    /// 录制中：支持单键或同时按住的组合键，所有按下的键全部松开后回调 [Int]
     private(set) var isCapturingButton = false
-    private var captureCompletion: ((Int) -> Void)?
+    private var captureCompletion: (([Int]) -> Void)?
+    private var captureProgressHandler: (([Int]) -> Void)?
     private var captureCancelHandler: (() -> Void)?
     /// 判断左键按下的位置是否在本程序自己的窗口上（例如「取消」按钮），由界面提供
     var captureShouldPassLeftClick: ((CGPoint) -> Bool)?
+    /// 本次录制收集到的全部键号
+    private var capturedButtons: Set<Int> = []
+    /// 本次录制期间当前仍处于按下状态的键号
+    private var captureHeldButtons: Set<Int> = []
     /// 已录制、等待吞掉对应“松开”事件的按键
-    private var captureSwallowUpButton: Int?
+    private var captureSwallowUpButtons: Set<Int> = []
     private var captureTimeout: DispatchWorkItem?
 
-    private init() {}
+    private init() {
+        let app = NSWorkspace.shared.frontmostApplication
+        frontmostBundleId = app?.bundleIdentifier
+        frontmostAppName = app?.localizedName
+        isCurrentAppExcluded = config.isAppExcluded(frontmostBundleId)
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                ?? NSWorkspace.shared.frontmostApplication
+            self?.updateFrontmostApp(app)
+        }
+    }
 
     // MARK: - 启动 / 停止
 
@@ -191,16 +274,24 @@ final class EventInterceptor {
         }
 
         // 全局快捷键 ⌃⌘=：在 enabled 判断之前处理，暂停后也能再次按下恢复
-        if type == .keyDown, isToggleShortcut(event) {
+        if type == .keyDown, !isCapturingShortcut, isToggleShortcut(event) {
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
                 DispatchQueue.main.async { [weak self] in self?.toggleEnabled() }
             }
             return nil   // 吞掉，避免输入 “=” 或发出提示音
         }
 
+        // 全局快捷键 ⌃⌘⌫：在 enabled / 排除判断之前处理，排除后也能再次按下恢复
+        if type == .keyDown, !isCapturingShortcut, isExcludeShortcut(event) {
+            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                DispatchQueue.main.async { [weak self] in self?.toggleExcludeFrontmostApp() }
+            }
+            return nil   // 吞掉，避免删除文字或发出提示音
+        }
+
         if inspectorActive { reportToInspector(type: type, event: event) }
 
-        if isCapturingButton || captureSwallowUpButton != nil {
+        if isCapturingButton || !captureSwallowUpButtons.isEmpty {
             if let handled = handleCapture(type: type, event: event) {
                 switch handled {
                 case .swallow: return nil
@@ -209,7 +300,7 @@ final class EventInterceptor {
             }
         }
 
-        guard enabled else { return pass }
+        guard enabled, !isCurrentAppExcluded else { return pass }
 
         switch type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
@@ -225,15 +316,22 @@ final class EventInterceptor {
         }
     }
 
-    // MARK: - 按键录制
+    // MARK: - 按键录制（支持单键或同时按下的组合键）
 
-    /// 开始录制：下一个按下的实体按键编号（1 起算）会在主线程回调。
-    /// 左键如果点在本程序窗口内（由 captureShouldPassLeftClick 判断）则照常交给界面，不参与录制。
+    /// 开始录制：支持单键或同时按住的多键组合（如 1+2、1+2+4）。
+    /// 从按下第一个键开始持续收集，直到所有已按下的键全部松开，按升序回调 [Int]。
+    /// 左键如果点在本程序窗口内且尚未按下其他键，则照常交给界面（例如「取消」按钮）。
     /// 按 Esc、调用 cancelButtonCapture() 或超时（20 秒）都会取消录制。
-    func beginButtonCapture(completion: @escaping (Int) -> Void, onCancel: (() -> Void)? = nil) {
+    func beginButtonCapture(completion: @escaping ([Int]) -> Void,
+                            onProgress: (([Int]) -> Void)? = nil,
+                            onCancel: (() -> Void)? = nil) {
         if isCapturingButton { cancelButtonCapture() }
         captureCompletion = completion
+        captureProgressHandler = onProgress
         captureCancelHandler = onCancel
+        capturedButtons.removeAll()
+        captureHeldButtons.removeAll()
+        captureSwallowUpButtons.removeAll()
         isCapturingButton = true
         let work = DispatchWorkItem { [weak self] in self?.cancelButtonCapture() }
         captureTimeout = work
@@ -246,6 +344,9 @@ final class EventInterceptor {
         captureTimeout?.cancel()
         captureTimeout = nil
         captureCompletion = nil
+        captureProgressHandler = nil
+        capturedButtons.removeAll()
+        captureHeldButtons.removeAll()
         let cancel = captureCancelHandler
         captureCancelHandler = nil
         cancel?()
@@ -266,27 +367,45 @@ final class EventInterceptor {
             return nil
         case .leftMouseUp, .rightMouseUp, .otherMouseUp:
             let n = buttonNumber(type: type, event: event)
-            if captureSwallowUpButton == n {
-                captureSwallowUpButton = nil
+            if isCapturingButton, captureHeldButtons.contains(n) {
+                captureHeldButtons.remove(n)
+                captureSwallowUpButtons.remove(n)
+                if captureHeldButtons.isEmpty, !capturedButtons.isEmpty {
+                    let result = capturedButtons.sorted()
+                    isCapturingButton = false
+                    captureTimeout?.cancel()
+                    captureTimeout = nil
+                    captureCancelHandler = nil
+                    captureProgressHandler = nil
+                    let done = captureCompletion
+                    captureCompletion = nil
+                    capturedButtons.removeAll()
+                    if pendingTap != nil { firePendingSingleTap() }
+                    if state != .idle { resetToIdle() }
+                    DispatchQueue.main.async { done?(result) }
+                }
+                return .swallow
+            }
+            if captureSwallowUpButtons.remove(n) != nil {
                 return .swallow
             }
             return nil
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             guard isCapturingButton else { return nil }
             let n = buttonNumber(type: type, event: event)
-            if n == 1, captureShouldPassLeftClick?(event.location) == true {
+            if n == 1, captureHeldButtons.isEmpty, capturedButtons.isEmpty,
+               captureShouldPassLeftClick?(event.location) == true {
                 return .pass(pass)
             }
-            isCapturingButton = false
-            captureTimeout?.cancel()
-            captureTimeout = nil
-            captureCancelHandler = nil
-            captureSwallowUpButton = n
-            let done = captureCompletion
-            captureCompletion = nil
             if pendingTap != nil { firePendingSingleTap() }
             if state != .idle { resetToIdle() }
-            DispatchQueue.main.async { done?(n) }
+            capturedButtons.insert(n)
+            captureHeldButtons.insert(n)
+            captureSwallowUpButtons.insert(n)
+            let snapshot = capturedButtons.sorted()
+            if let progress = captureProgressHandler {
+                DispatchQueue.main.async { progress(snapshot) }
+            }
             return .swallow
         default:
             return nil
@@ -304,10 +423,63 @@ final class EventInterceptor {
     private func buttonDown(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         let pass = Unmanaged.passUnretained(event)
         let n = buttonNumber(type: type, event: event)
-        guard let m = config.mapping(forButton: n), m.hasGesture else {
+        let now = ProcessInfo.processInfo.systemUptime
+        heldButtons.insert(n)
+        heldButtonTimes[n] = now
+
+        // 严格“同时按下”匹配：所有参与键的按下时间差必须 <= 60ms，且尚未开始拖动/滚动；
+        // 先按一个键再按另一个键不会触发组合键。
+        if heldButtons.count >= 2,
+           state != .draggingGesture,
+           !usedScroll,
+           let chord = config.mapping(forButtons: heldButtons, in: frontmostBundleId),
+           chord.hasGesture,
+           let earliest = heldButtons.compactMap({ heldButtonTimes[$0] }).min(),
+           (now - earliest) <= chordSimultaneousWindow {
+            let chordSet = Set(chord.effectiveButtons)
+            secondTapCandidate = false
+            if let p = pendingTap {
+                if p.buttons == chordSet {
+                    // 同一组合键在双击间隔内再次同时按下：取消单次定时器，等松手判定双击
+                    pendingTapTimer?.cancel()
+                    pendingTapTimer = nil
+                    secondTapCandidate = true
+                } else {
+                    firePendingSingleTap()
+                }
+            }
+            if state != .idle {
+                cancelDragModeCountdown()
+                if engine.magnifyActive { engine.endMagnify() }
+                if engine.rotateActive { engine.endRotate() }
+                if engine.dockActive { engine.endDock(cancelled: true) }
+                liveDock = false
+                liveDragZoom = false
+            }
+            // 只把当前键（Down 即将被我们吞掉）加入 swallowedDownButtons；
+            // 此前已经透传给系统的键（如早到几毫秒的左键 1）绝对不能吞掉它的 Up，防止卡键。
+            swallowedDownButtons.insert(n)
+            state = .pressed
+            activeButton = chord.buttonNumber
+            activeButtons = chordSet
+            activeMapping = chord
+            anchor = event.location
+            pressLocation = event.location
+            accumX = 0
+            accumY = 0
+            scrollAccum = 0
+            usedScroll = false
+            axis = .undetermined
+            chosenAction = .none
+            pressClickCount = event.getIntegerValueField(.mouseEventClickState)
+            pressFlags = event.flags
+            return nil
+        }
+
+        guard let m = config.mapping(forButton: n, in: frontmostBundleId), m.hasGesture else {
             // 没有手势的键：如果上一个手势键还按着，先结束
             // 等待双击判定的短按照常生效
-            if pendingTap != nil && pendingTap?.button != n { firePendingSingleTap() }
+            if pendingTap != nil && pendingTap?.buttons != [n] { firePendingSingleTap() }
             // 拖动模式中按下了没有手势的键（例如左键）：先放下，结束拖动模式，避免左键一直按着；再把这次按下交给系统
             if state == .dragMode { endDragMode(at: currentPointerLocation()) }
             if state == .dragModeCountdown { cancelDragModeCountdown(); resetToIdle() }
@@ -329,7 +501,7 @@ final class EventInterceptor {
 
         secondTapCandidate = false
         if pendingTap != nil {
-            if pendingTap?.button == n {
+            if pendingTap?.buttons == [n] {
                 // 同一按键在双击间隔内再次按下：先停掉单次短按的定时器，等这次松手再判断
                 pendingTapTimer?.cancel()
                 pendingTapTimer = nil
@@ -342,6 +514,7 @@ final class EventInterceptor {
 
         state = .pressed
         activeButton = n
+        activeButtons = [n]
         activeMapping = m
         anchor = event.location
         pressLocation = event.location
@@ -354,6 +527,7 @@ final class EventInterceptor {
         liveDock = false
         pressClickCount = event.getIntegerValueField(.mouseEventClickState)
         pressFlags = event.flags
+        swallowedDownButtons.insert(n)
         if n == Self.dragModeButton {
             // 按键 3 按下且球不动：开始读秒，读满进入拖动模式
             startDragModeCountdown()
@@ -364,6 +538,9 @@ final class EventInterceptor {
     private func buttonUp(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         let pass = Unmanaged.passUnretained(event)
         let n = buttonNumber(type: type, event: event)
+        heldButtons.remove(n)
+        heldButtonTimes.removeValue(forKey: n)
+        let shouldSwallow = swallowedDownButtons.remove(n) != nil
         if swallowDragExitUp, n == Self.dragModeButton {
             // 放下并退出拖动模式的那次按键 3 松开：吞掉
             swallowDragExitUp = false
@@ -382,9 +559,12 @@ final class EventInterceptor {
             cancelDragModeCountdown()
             state = .pressed
         }
-        guard state != .idle, n == activeButton else { return pass }
-        finishGestureOrClick(replayIfClick: true, location: event.location)
-        return nil
+        if state != .idle, activeButtons.contains(n) {
+            finishGestureOrClick(replayIfClick: true, location: event.location)
+            // 严格配对：只有 Down 被吞掉的键才吞掉 Up；透传过的键（如左键 1）必须放行 Up 避免系统卡死在按下态
+            return shouldSwallow ? nil : pass
+        }
+        return shouldSwallow ? nil : pass
     }
 
     private func moved(event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -411,7 +591,7 @@ final class EventInterceptor {
                 // 读秒未满就滚过阈值：取消读秒，照原来的方向触发按键 3 的滑动手势
                 if state == .dragModeCountdown { cancelDragModeCountdown() }
                 state = .draggingGesture
-                axis = abs(accumX) >= abs(accumY) ? .horizontal : .vertical
+                axis = resolveDragDirection(dx: accumX, dy: accumY, mapping: activeMapping)
                 startDragGesture()
             }
         } else if state == .draggingGesture {
@@ -465,16 +645,45 @@ final class EventInterceptor {
             let threshold = max(1, config.scrollTriggerTicks)
             if scrollAccum >= threshold {
                 scrollAccum = 0
-                engine.perform(m.holdScrollUp)
+                engine.perform(m.holdScrollUp, customShortcut: m.shortcut(for: "holdScrollUp"))
             } else if scrollAccum <= -threshold {
                 scrollAccum = 0
-                engine.perform(m.holdScrollDown)
+                engine.perform(m.holdScrollDown, customShortcut: m.shortcut(for: "holdScrollDown"))
             }
         }
         return nil   // 吞掉滚动，避免页面跟着滚
     }
 
     // MARK: - 手势逻辑
+
+    /// 当当前按键绑定了斜向动作（左上 / 右上 / 左下 / 右下）且位移落在对角线 ±22.5° 扇区时判定为斜向；
+    /// 未绑定对应斜向动作时保持原来的四方向判定，不影响原有手感。
+    private func resolveDragDirection(dx: Double, dy: Double, mapping: ButtonMapping?) -> DragAxis {
+        let ax = abs(dx), ay = abs(dy)
+        if let m = mapping, ax > 0 {
+            let ratio = ay / ax
+            // tan(22.5°) ≈ 0.4142, tan(67.5°) ≈ 2.4142
+            if ratio >= 0.4142 && ratio <= 2.4142 {
+                if dx < 0 && dy < 0 && m.dragUpLeft != .none { return .upLeft }
+                if dx > 0 && dy < 0 && m.dragUpRight != .none { return .upRight }
+                if dx < 0 && dy > 0 && m.dragDownLeft != .none { return .downLeft }
+                if dx > 0 && dy > 0 && m.dragDownRight != .none { return .downRight }
+            }
+        }
+        return ax >= ay ? .horizontal : .vertical
+    }
+
+    private func slotFor(axis: DragAxis, positive: Bool) -> String {
+        switch axis {
+        case .horizontal: return positive ? "dragRight" : "dragLeft"
+        case .vertical: return positive ? "dragDown" : "dragUp"
+        case .upLeft: return "dragUpLeft"
+        case .upRight: return "dragUpRight"
+        case .downLeft: return "dragDownLeft"
+        case .downRight: return "dragDownRight"
+        case .undetermined: return "shortPress"
+        }
+    }
 
     private func actionFor(axis: DragAxis, positive: Bool) -> GestureAction {
         guard let m = activeMapping else { return .none }
@@ -485,6 +694,14 @@ final class EventInterceptor {
         case .vertical:
             // accumY > 0 表示向下滚
             return positive ? m.dragDown : m.dragUp
+        case .upLeft:
+            return m.dragUpLeft
+        case .upRight:
+            return m.dragUpRight
+        case .downLeft:
+            return m.dragDownLeft
+        case .downRight:
+            return m.dragDownRight
         case .undetermined:
             return .none
         }
@@ -517,12 +734,44 @@ final class EventInterceptor {
 
     private static func isZoom(_ a: GestureAction) -> Bool { a == .zoomIn || a == .zoomOut }
 
+    /// 返回斜向方向对应的单位向量（用于连续缩放的位移投影）
+    private static func diagonalUnitVector(for axis: DragAxis) -> (Double, Double)? {
+        let s = 1.0 / 2.0.squareRoot()
+        switch axis {
+        case .upRight: return (s, -s)
+        case .downLeft: return (-s, s)
+        case .upLeft: return (-s, -s)
+        case .downRight: return (s, s)
+        default: return nil
+        }
+    }
+
     private func startDragGesture() {
         let positive = axis == .horizontal ? accumX > 0 : accumY > 0
         chosenAction = actionFor(axis: axis, positive: positive)
+        if let (ux, uy) = Self.diagonalUnitVector(for: axis) {
+            // 如果斜向绑定的是放大/缩小，走连续跟手的双指捏合缩放，手感与上下滚球缩放一致
+            if Self.isZoom(chosenAction) {
+                dragZoomUnitX = ux
+                dragZoomUnitY = uy
+                dragZoomSign = (chosenAction == .zoomOut) ? -1 : 1
+                if config.gestureEngine == .nativeSmooth && engine.nativeAvailable {
+                    engine.beginMagnify()
+                    liveDragZoom = true
+                    let proj = accumX * dragZoomUnitX + accumY * dragZoomUnitY
+                    engine.changeMagnify(proj * Self.dragZoomPerPixel * dragZoomSign)
+                }
+                return
+            }
+            // 其他斜向手势在松手时离散触发，避免与上下左右 Dock 跟手冲突
+            liveDock = false
+            return
+        }
         if axis == .vertical, let m = activeMapping,
            Self.isZoom(m.dragUp) || Self.isZoom(m.dragDown) {
             // 按住 + 上下滚球 = 双指捏合缩放（连续跟手）
+            dragZoomUnitX = 0
+            dragZoomUnitY = -1
             dragZoomSign = (m.dragUp == .zoomOut || (m.dragUp == .none && m.dragDown == .zoomIn)) ? -1 : 1
             if config.gestureEngine == .nativeSmooth && engine.nativeAvailable {
                 engine.beginMagnify()
@@ -556,8 +805,9 @@ final class EventInterceptor {
 
     private func continueDragGesture(dx: Double, dy: Double) {
         if liveDragZoom {
-            // 轴已在超过阈值时锁定：竖直方向才缩放；向上滚（dy < 0）= 放大
-            if axis == .vertical { engine.changeMagnify(-dy * Self.dragZoomPerPixel * dragZoomSign) }
+            // 沿锁定方向（竖直或 45° 斜向对角线）投影位移，实现连续跟手捏合缩放
+            let proj = dx * dragZoomUnitX + dy * dragZoomUnitY
+            engine.changeMagnify(proj * Self.dragZoomPerPixel * dragZoomSign)
             return
         }
         guard liveDock else { return }
@@ -588,21 +838,22 @@ final class EventInterceptor {
                 if wasSecondTap { firePendingSingleTap() }
                 return
             }
-            if wasSecondTap, let p = pendingTap, p.button == activeButton {
+            if wasSecondTap, let p = pendingTap, p.buttons == activeButtons {
                 // 短按两下：取消等待中的单次短按，触发双击动作
                 cancelPendingTap()
-                performShortPress(p.double, button: p.button, location: p.location, clickCount: 2, flags: p.flags)
+                performShortPress(p.double, customShortcut: p.doubleShortcut, button: p.button, location: p.location, clickCount: 2, flags: p.flags)
                 return
             }
             if wasSecondTap { firePendingSingleTap() }
 
             if m.doubleTapAction != .none {
                 // 只有配置了双击动作的按键才等待一小段时间，判断是否还有第二下
-                schedulePendingTap(PendingTap(button: activeButton, single: m.shortPressAction, double: m.doubleTapAction,
+                schedulePendingTap(PendingTap(button: activeButton, buttons: activeButtons, single: m.shortPressAction, double: m.doubleTapAction,
+                                              singleShortcut: m.shortcut(for: "shortPress"), doubleShortcut: m.shortcut(for: "doubleTap"),
                                               location: pressLocation, clickCount: pressClickCount, flags: pressFlags))
                 return
             }
-            performShortPress(m.shortPressAction, button: activeButton, location: pressLocation,
+            performShortPress(m.shortPressAction, customShortcut: m.shortcut(for: "shortPress"), button: activeButton, location: pressLocation,
                               clickCount: pressClickCount, flags: pressFlags)
         case .draggingGesture:
             if wasSecondTap { firePendingSingleTap() }
@@ -615,13 +866,14 @@ final class EventInterceptor {
                 return
             }
             // 根据最终位移重新判定方向，避免中途改变方向后误触
-            var finalAxis: DragAxis = abs(accumX) >= abs(accumY) ? .horizontal : .vertical
+            var finalAxis: DragAxis = resolveDragDirection(dx: accumX, dy: accumY, mapping: m)
             if axis != .undetermined, Self.isZoom(m.dragUp) || Self.isZoom(m.dragDown) {
                 // 这个键的上下滚球是缩放：沿用开始时锁定的轴，左右滑不会因为后段偏移被误判成缩放
                 finalAxis = axis
             }
             let positive = finalAxis == .horizontal ? accumX > 0 : accumY > 0
             var action = actionFor(axis: finalAxis, positive: positive)
+            let slot = slotFor(axis: finalAxis, positive: positive)
             // 向左滚球分两档：左滚动作是“后退”时，从左滚被识别到松手持续达到 longLeftSwipeDurationMs → 通知中心（不再后退）。
             // 中途反向、松手时已不再是向左滚的，不会打开通知中心。
             if finalAxis == .horizontal, !positive,
@@ -633,7 +885,7 @@ final class EventInterceptor {
                 engine.endDock()
                 return
             }
-            engine.perform(action)
+            engine.perform(action, customShortcut: m.shortcut(for: slot))
         case .idle, .dragModeCountdown, .dragMode:
             break
         }
@@ -642,7 +894,7 @@ final class EventInterceptor {
     // MARK: - 短按 / 双击
 
     /// 执行一次短按动作
-    private func performShortPress(_ action: GestureAction, button: Int, location: CGPoint, clickCount: Int64, flags: CGEventFlags) {
+    private func performShortPress(_ action: GestureAction, customShortcut: KeyboardShortcutAction? = nil, button: Int, location: CGPoint, clickCount: Int64, flags: CGEventFlags) {
         switch action {
         case .passthrough:
             engine.replayClick(buttonNumber: button, at: location, clickCount: clickCount, flags: flags)
@@ -656,6 +908,8 @@ final class EventInterceptor {
             break
         case .lookUp:
             engine.perform(.lookUp)
+        case .customShortcut:
+            engine.perform(.customShortcut, customShortcut: customShortcut)
         default:
             engine.perform(action)
         }
@@ -677,7 +931,7 @@ final class EventInterceptor {
     private func firePendingSingleTap() {
         guard let p = pendingTap else { return }
         cancelPendingTap()
-        performShortPress(p.single, button: p.button, location: p.location, clickCount: p.clickCount, flags: p.flags)
+        performShortPress(p.single, customShortcut: p.singleShortcut, button: p.button, location: p.location, clickCount: p.clickCount, flags: p.flags)
     }
 
     private func cancelPendingTap() {
@@ -691,7 +945,10 @@ final class EventInterceptor {
         if dragCountdownTimer != nil || state == .dragModeCountdown { cancelDragModeCountdown() }
         state = .idle
         liveDragZoom = false
+        dragZoomUnitX = 0
+        dragZoomUnitY = -1
         activeButton = 0
+        activeButtons.removeAll()
         activeMapping = nil
         liveDock = false
         leftSwipeStartedAt = nil

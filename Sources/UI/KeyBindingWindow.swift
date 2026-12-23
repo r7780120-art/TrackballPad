@@ -1,9 +1,11 @@
 import AppKit
+import ApplicationServices
+import UniformTypeIdentifiers
 
 // MARK: - 触发方式（对应 ButtonMapping 的 8 个动作字段）
 
 private enum Trigger: Int, CaseIterable {
-    case shortPress, doubleTap, dragUp, dragDown, dragLeft, dragRight, holdScrollUp, holdScrollDown
+    case shortPress, doubleTap, dragUp, dragDown, dragLeft, dragRight, dragUpLeft, dragUpRight, dragDownLeft, dragDownRight, holdScrollUp, holdScrollDown
 
     var title: String {
         switch self {
@@ -13,8 +15,29 @@ private enum Trigger: Int, CaseIterable {
         case .dragDown: return L("按住 + 向下滚球", "Hold + Roll Down")
         case .dragLeft: return L("按住 + 向左滚球", "Hold + Roll Left")
         case .dragRight: return L("按住 + 向右滚球", "Hold + Roll Right")
+        case .dragUpLeft: return L("按住 + 向左上滚球", "Hold + Roll Up-Left")
+        case .dragUpRight: return L("按住 + 向右上滚球", "Hold + Roll Up-Right")
+        case .dragDownLeft: return L("按住 + 向左下滚球", "Hold + Roll Down-Left")
+        case .dragDownRight: return L("按住 + 向右下滚球", "Hold + Roll Down-Right")
         case .holdScrollUp: return L("按住 + 向上滚动 / 扭球", "Hold + Scroll Up / Twist")
         case .holdScrollDown: return L("按住 + 向下滚动 / 扭球", "Hold + Scroll Down / Twist")
+        }
+    }
+
+    var slotKey: String {
+        switch self {
+        case .shortPress: return "shortPress"
+        case .doubleTap: return "doubleTap"
+        case .dragUp: return "dragUp"
+        case .dragDown: return "dragDown"
+        case .dragLeft: return "dragLeft"
+        case .dragRight: return "dragRight"
+        case .dragUpLeft: return "dragUpLeft"
+        case .dragUpRight: return "dragUpRight"
+        case .dragDownLeft: return "dragDownLeft"
+        case .dragDownRight: return "dragDownRight"
+        case .holdScrollUp: return "holdScrollUp"
+        case .holdScrollDown: return "holdScrollDown"
         }
     }
 
@@ -26,6 +49,10 @@ private enum Trigger: Int, CaseIterable {
         case .dragDown: return "arrow.down"
         case .dragLeft: return "arrow.left"
         case .dragRight: return "arrow.right"
+        case .dragUpLeft: return "arrow.up.left"
+        case .dragUpRight: return "arrow.up.right"
+        case .dragDownLeft: return "arrow.down.left"
+        case .dragDownRight: return "arrow.down.right"
         case .holdScrollUp: return "arrow.up.circle"
         case .holdScrollDown: return "arrow.down.circle"
         }
@@ -39,6 +66,10 @@ private enum Trigger: Int, CaseIterable {
         case .dragDown: return m.dragDown
         case .dragLeft: return m.dragLeft
         case .dragRight: return m.dragRight
+        case .dragUpLeft: return m.dragUpLeft
+        case .dragUpRight: return m.dragUpRight
+        case .dragDownLeft: return m.dragDownLeft
+        case .dragDownRight: return m.dragDownRight
         case .holdScrollUp: return m.holdScrollUp
         case .holdScrollDown: return m.holdScrollDown
         }
@@ -52,6 +83,10 @@ private enum Trigger: Int, CaseIterable {
         case .dragDown: m.dragDown = a
         case .dragLeft: m.dragLeft = a
         case .dragRight: m.dragRight = a
+        case .dragUpLeft: m.dragUpLeft = a
+        case .dragUpRight: m.dragUpRight = a
+        case .dragDownLeft: m.dragDownLeft = a
+        case .dragDownRight: m.dragDownRight = a
         case .holdScrollUp: m.holdScrollUp = a
         case .holdScrollDown: m.holdScrollDown = a
         }
@@ -89,9 +124,10 @@ private func spacer() -> NSView {
     return v
 }
 
-/// 圆角徽章「键 N」
+/// 圆角徽章「键 N」或组合键「1+2」「1+2+4」
 private final class BadgeView: NSView {
     private let text = NSTextField(labelWithString: "")
+    private var widthConstraint: NSLayoutConstraint!
     init() {
         super.init(frame: .zero)
         wantsLayer = true
@@ -103,15 +139,25 @@ private final class BadgeView: NSView {
         text.translatesAutoresizingMaskIntoConstraints = false
         addSubview(text)
         translatesAutoresizingMaskIntoConstraints = false
+        widthConstraint = widthAnchor.constraint(greaterThanOrEqualToConstant: 42)
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 42),
+            widthConstraint,
             heightAnchor.constraint(equalToConstant: 24),
-            text.centerXAnchor.constraint(equalTo: centerXAnchor),
+            text.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            text.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             text.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
-    func set(_ n: Int) { text.stringValue = L("键 \(n)", "Btn \(n)") }
+    func set(_ m: ButtonMapping) {
+        if m.isChord {
+            text.stringValue = m.comboDescription
+            widthConstraint.constant = CGFloat(max(44, m.comboDescription.count * 8 + 14))
+        } else {
+            text.stringValue = L("键 \(m.buttonNumber)", "Btn \(m.buttonNumber)")
+            widthConstraint.constant = 42
+        }
+    }
     override func updateLayer() {
         layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.16).cgColor
     }
@@ -122,11 +168,127 @@ private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
+/// 下拉菜单中的单个应用行（带右侧垃圾桶删除图标）
+private final class AppProfileMenuItemView: NSView {
+    private let bg = NSView()
+    private let check = NSImageView()
+    private let iconView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let deleteButton = NSButton()
+    private let onSelect: () -> Void
+    private let onDelete: (() -> Void)?
+    private var trackingArea: NSTrackingArea?
+
+    init(title: String, icon: NSImage?, selected: Bool, deletable: Bool, isAddRow: Bool = false,
+         onSelect: @escaping () -> Void, onDelete: (() -> Void)? = nil) {
+        self.onSelect = onSelect
+        self.onDelete = onDelete
+        super.init(frame: NSRect(x: 0, y: 0, width: 220, height: 30))
+        autoresizingMask = [.width]
+
+        bg.wantsLayer = true
+        bg.layer?.cornerRadius = 5
+        bg.layer?.backgroundColor = NSColor.clear.cgColor
+        bg.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(bg)
+
+        check.translatesAutoresizingMaskIntoConstraints = false
+        if selected, let img = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil) {
+            check.image = img
+            check.contentTintColor = .controlAccentColor
+        }
+        addSubview(check)
+
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        if isAddRow, let img = NSImage(systemSymbolName: "plus.circle", accessibilityDescription: nil) {
+            iconView.image = img
+            iconView.contentTintColor = .labelColor
+        } else {
+            iconView.image = icon
+        }
+        addSubview(iconView)
+
+        titleLabel.stringValue = title
+        titleLabel.font = .systemFont(ofSize: 13, weight: selected ? .semibold : .regular)
+        titleLabel.textColor = .labelColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(titleLabel)
+
+        deleteButton.isBordered = false
+        deleteButton.bezelStyle = .inline
+        deleteButton.image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Delete")
+        deleteButton.contentTintColor = .secondaryLabelColor
+        deleteButton.target = self
+        deleteButton.action = #selector(deleteClicked)
+        deleteButton.isHidden = !deletable
+        deleteButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(deleteButton)
+
+        NSLayoutConstraint.activate([
+            bg.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            bg.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            bg.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            bg.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+
+            check.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            check.centerYAnchor.constraint(equalTo: centerYAnchor),
+            check.widthAnchor.constraint(equalToConstant: 12),
+            check.heightAnchor.constraint(equalToConstant: 12),
+
+            iconView.leadingAnchor.constraint(equalTo: check.trailingAnchor, constant: 6),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: icon == nil && !isAddRow ? 0 : 16),
+            iconView.heightAnchor.constraint(equalToConstant: 16),
+
+            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: (icon == nil && !isAddRow) ? 0 : 6),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: deleteButton.leadingAnchor, constant: -6),
+
+            deleteButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            deleteButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            deleteButton.widthAnchor.constraint(equalToConstant: 20),
+            deleteButton.heightAnchor.constraint(equalToConstant: 20),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let ta = trackingArea { removeTrackingArea(ta) }
+        let ta = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
+        addTrackingArea(ta)
+        trackingArea = ta
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        bg.layer?.backgroundColor = NSColor.selectedContentBackgroundColor.withAlphaComponent(0.18).cgColor
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        bg.layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        if !deleteButton.isHidden, deleteButton.frame.insetBy(dx: -4, dy: -4).contains(pt) {
+            return
+        }
+        enclosingMenuItem?.menu?.cancelTracking()
+        onSelect()
+    }
+
+    @objc private func deleteClicked() {
+        enclosingMenuItem?.menu?.cancelTracking()
+        onDelete?()
+    }
+}
+
 // MARK: - 「按键绑定与设置」窗口
 
 /// 通用的可视化按键绑定与设置窗口：录制任意按键编号、用下拉菜单绑定手势、调节灵敏度。
-/// 窗口内的修改先保存在草稿里，点右上角「保存」才写入 config.json 并生效；
-/// 未保存就关闭窗口或退出程序时，草稿丢弃，保持上一次保存的配置。
+/// 所有修改先写入窗口草稿 draftConfig，必须点击「保存」按钮才会正式写入 config.json 并生效；放弃或关闭未保存时自动恢复。
 final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     static let shared = KeyBindingWindow()
 
@@ -152,7 +314,9 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
 
     /// 语言切换后更新所有静态文字
     private func applyLanguage() {
-        window?.title = L("TrackballPad · 按键绑定与设置", "TrackballPad · Key Binding & Settings")
+        let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
+        let verSuffix = appVersion.isEmpty ? "" : " (v\(appVersion))"
+        window?.title = L("TrackballPad · 按键绑定与设置\(verSuffix)", "TrackballPad · Key Binding & Settings\(verSuffix)")
         for (l, zh, en) in localizedLabels { l.stringValue = L(zh, en) }
         for (b, zh, en) in localizedButtons { b.title = L(zh, en) }
         for (t, l) in triggerLabels { l.stringValue = t.title }
@@ -162,6 +326,7 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         }
         tabs.setLabel(L("按键绑定", "Key Bindings"), forSegment: 0)
         tabs.setLabel(L("手势与灵敏度", "Gestures & Sensitivity"), forSegment: 1)
+        tabs.setLabel(L("排除的应用", "Excluded Apps"), forSegment: 2)
         nameField.placeholderString = L("例如：左上键", "e.g. Top Left")
         sideAddButton.toolTip = L("点一下，然后按下轨迹球上的实体键，自动识别它的编号",
                                   "Click, then press a physical button on your trackball to detect its number")
@@ -181,17 +346,34 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
                 item.title = actionTitle(a, trigger: t)
             }
         }
+        updateAppScopeButton()
     }
 
     // 顶部
     private let presetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let resetButton = NSButton(title: "", target: nil, action: nil)
+    private let openConfigTop = NSButton(title: "", target: nil, action: nil)
+    private let exportButton = NSButton(title: "", target: nil, action: nil)
+    private let importButton = NSButton(title: "", target: nil, action: nil)
     private let presetHint = label("", size: 11, color: .secondaryLabelColor)
+    private var longLeftTitleLabel: NSTextField?
+    private var longLeftHintLabel: NSTextField?
+    private var dragHoldTitleLabel: NSTextField?
+    private var dragHoldHintLabel: NSTextField?
+    private var hasPermission: Bool { AXIsProcessTrusted() }
     private let banner = NSView()
     private let bannerText = label("请按下轨迹球上的任意实体键…（按 Esc 或点「取消」退出）", size: 13, weight: .medium)
+    private let cancelCaptureButton = NSButton(title: "", target: nil, action: nil)
     private var bannerHeight: NSLayoutConstraint!
-    private let tabs = NSSegmentedControl(labels: ["按键绑定", "手势与灵敏度"], trackingMode: .selectOne, target: nil, action: nil)
+    private let tabs = NSSegmentedControl(labels: ["按键绑定", "手势与灵敏度", "排除的应用"], trackingMode: .selectOne, target: nil, action: nil)
     private let bindingsPane = NSView()
     private let paramsPane = NSView()
+    private let excludedPane = NSView()
+    private let excludedTable = NSTableView()
+    private let excludedEmptyHint = label("", size: 13, color: .secondaryLabelColor)
+    private let addAppButton = NSButton(title: "", target: nil, action: nil)
+    private let addRunningAppButton = NSButton(title: "", target: nil, action: nil)
+    private let removeExcludedButton = NSButton(title: "", target: nil, action: nil)
 
     // 左栏
     private let table = NSTableView()
@@ -200,13 +382,20 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
 
     // 右栏编辑器
     private let editorBadge = BadgeView()
+    private let editorBetaTag = label("Beta", size: 10, weight: .semibold, color: .systemOrange)
     private let nameField = NSTextField()
     private let numberField = NSTextField()
     private let numberStepper = NSStepper()
     private let rerecordButton = NSButton(title: "重新录制键号", target: nil, action: nil)
     private let duplicateWarning = label("", size: 11, color: .systemOrange)
     private var actionPopups: [Trigger: NSPopUpButton] = [:]
+    private var shortcutButtons: [Trigger: NSButton] = [:]
     private let editorContainer = NSView()
+    private let appScopeButton = NSButton(title: "", target: nil, action: nil)
+    private let appScopeHint = label("", size: 11, color: .secondaryLabelColor)
+    private var selectedProfileBundleId: String?
+    private var capturingShortcutTrigger: Trigger?
+    private var shortcutMonitor: Any?
     private let emptyHint = label("", size: 13, color: .secondaryLabelColor)
 
     // 参数页
@@ -215,88 +404,44 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
     private let lockSwitch = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let reverseRotation = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private var sliders: [String: (NSSlider, NSTextField, String)] = [:]
-    /// 向左长滚打开通知中心的持续时间：拖动拉条只改界面，点「保存」才写入并生效
+    /// 向左长滚打开通知中心的持续时间：拖动拉条只改界面，点底部「保存」才写入并生效
     private let longLeftSlider = NSSlider(value: 270, minValue: 200, maxValue: 1500, target: nil, action: nil)
     private let longLeftValue = label("", size: 12, color: .secondaryLabelColor)
-    /// 三指拖移读秒（按键 3 长按进入拖动模式的时长，秒）：同样只改草稿，点「保存」才写入并生效
+    /// 三指拖移读秒（按键 3 长按进入拖动模式的时长，秒）：同样只改草稿，点底部「保存」才写入并生效
     private let dragHoldSlider = NSSlider(value: 0.8, minValue: 0.3, maxValue: 3.0, target: nil, action: nil)
     private let dragHoldValue = label("", size: 12, color: .secondaryLabelColor)
-    /// 窗口级「保存」按钮（右上角，与左侧预设按钮同一行），两个标签页都显示
-    private let saveButton = NSButton(title: "", target: nil, action: nil)
-    private let saveStatus = label("", size: 11, color: .secondaryLabelColor)
-    /// 窗口内尚未保存的草稿；nil 表示窗口未打开。所有窗口内修改只改草稿，点「保存」才写入
-    private var draft: AppConfig?
+    private let chordWindowField = NSTextField()
+    private let chordWindowUnitLabel = label("ms", size: 12, color: .secondaryLabelColor)
 
-    /// 当前选中的按键编号
-    private var selectedNumber: Int?
+    // 底部保存栏
+    private let dirtyStatusLabel = label("", size: 12, color: .secondaryLabelColor)
+    private let revertButton = NSButton(title: "", target: nil, action: nil)
+    private let saveButton = NSButton(title: "", target: nil, action: nil)
+
+    /// 当前选中的按键组合（单键为 [n]，组合键为排序去重后的 [a, b, ...]）
+    private var selectedCombo: [Int]?
     private var refreshing = false
     private var captureMode: CaptureMode = .none
     private enum CaptureMode { case none, add, rerecord }
 
-    private var savedConfig: AppConfig { ConfigManager.shared.config }
-    /// 窗口显示的是草稿（未打开窗口时为已保存配置）
-    private var config: AppConfig { draft ?? ConfigManager.shared.config }
-    private var isDirty: Bool {
-        guard var d = draft else { return false }
-        var s = savedConfig
-        d.language = s.language
-        s.language = d.language
-        return d != s
+    /// 窗口草稿：所有编辑先改这里，点击「保存」后才写入 ConfigManager 并生效
+    private var draftConfig: AppConfig = ConfigManager.shared.config
+    private var config: AppConfig { draftConfig }
+    private var isDirty: Bool { draftConfig != ConfigManager.shared.config }
+    private var activeButtons: [ButtonMapping] {
+        if let id = selectedProfileBundleId, let p = draftConfig.profile(for: id) {
+            return p.buttons
+        }
+        return draftConfig.buttons
     }
-
-    /// 修改草稿（不写入 config.json，不影响正在运行的手势）
-    private func editDraft(_ mutate: (inout AppConfig) -> Void) {
-        var d = draft ?? savedConfig
-        mutate(&d)
-        draft = d
-        refreshAll()
-    }
-
-    private func updateSaveStatus() {
-        if isDirty {
-            saveStatus.stringValue = L("有未保存的修改", "Unsaved changes")
-            saveStatus.textColor = .systemOrange
-        } else if saveStatus.stringValue == L("已保存并生效", "Saved and applied") {
-            saveStatus.textColor = .secondaryLabelColor
-        } else {
-            saveStatus.stringValue = ""
+    private var buttons: [ButtonMapping] {
+        activeButtons.sorted { a, b in
+            let ae = a.effectiveButtons, be = b.effectiveButtons
+            if ae.count != be.count { return ae.count < be.count }
+            return ae.lexicographicallyPrecedes(be)
         }
     }
-
-    /// 把名称输入框里尚未结束编辑的文字写进草稿
-    private func commitPendingName() {
-        guard let n = selectedNumber, nameField.currentEditor() != nil,
-              let m = config.buttons.first(where: { $0.buttonNumber == n }) else { return }
-        let text = nameField.stringValue
-        if PresetLibrary.displayLabel(m.label, buttonNumber: n) == text { return }
-        var d = draft ?? savedConfig
-        if let i = d.buttons.firstIndex(where: { $0.buttonNumber == n }) {
-            d.buttons[i].label = text
-            d.activePreset = .custom
-        }
-        draft = d
-    }
-
-    @objc private func saveClicked() {
-        window?.makeFirstResponder(nil)
-        commitPendingName()
-        guard var d = draft else { return }
-        d.language = savedConfig.language
-        let toSave = d
-        // 写入 config.json 并通知运行中的程序，立即生效，无需「重新加载配置」
-        ConfigManager.shared.update { $0 = toSave }
-        draft = savedConfig
-        refreshAll()
-        saveStatus.stringValue = L("已保存并生效", "Saved and applied")
-        saveStatus.textColor = .secondaryLabelColor
-    }
-
-    /// 丢弃未保存的草稿（关闭窗口时）
-    private func discardDraft() {
-        draft = nil
-        saveStatus.stringValue = ""
-    }
-    private var buttons: [ButtonMapping] { config.buttons.sorted { $0.buttonNumber < $1.buttonNumber } }
+    private var excludedApps: [String] { config.excludedBundleIds }
 
     private override init() { super.init() }
 
@@ -304,7 +449,9 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
 
     func show() {
         if !built { build() }
-        if draft == nil || window?.isVisible != true { draft = savedConfig; saveStatus.stringValue = "" }
+        if !isDirty {
+            draftConfig = ConfigManager.shared.config
+        }
         refreshAll()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -315,12 +462,14 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
 
     private func build() {
         built = true
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 700),
                          styleMask: [.titled, .closable, .resizable, .miniaturizable],
                          backing: .buffered, defer: false)
-        w.title = L("TrackballPad · 按键绑定与设置", "TrackballPad · Key Binding & Settings")
+        let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
+        let verSuffix = appVersion.isEmpty ? "" : " (v\(appVersion))"
+        w.title = L("TrackballPad · 按键绑定与设置\(verSuffix)", "TrackballPad · Key Binding & Settings\(verSuffix)")
         w.isReleasedWhenClosed = false
-        w.minSize = NSSize(width: 680, height: 500)
+        w.minSize = NSSize(width: 720, height: 520)
         w.delegate = self
         w.center()
         window = w
@@ -334,14 +483,18 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         presetPopup.addItem(withTitle: PresetID.custom.shortDisplayName)
         presetPopup.lastItem?.representedObject = PresetID.custom.rawValue
 
-        let resetButton = locButton(NSButton(title: "", target: self, action: #selector(resetPreset)), "重置为预设默认", "Reset to Preset Defaults")
+        _ = locButton(resetButton, "重置为预设默认", "Reset to Preset Defaults")
+        resetButton.target = self
+        resetButton.action = #selector(resetPreset)
         resetButton.bezelStyle = .rounded
 
-        _ = locButton(saveButton, "保存", "Save")
-        saveButton.bezelStyle = .rounded
-        saveButton.target = self
-        saveButton.action = #selector(saveClicked)
-        let topRow = hstack([loc("预设方案", "Preset", weight: .medium), presetPopup, resetButton, spacer(), saveStatus, saveButton], spacing: 8)
+        _ = locButton(openConfigTop, "在编辑器中打开 config.json…", "Open config.json…")
+        openConfigTop.target = self
+        openConfigTop.action = #selector(openConfigFile)
+        openConfigTop.bezelStyle = .rounded
+        let revealConfigTop = locButton(NSButton(title: "", target: self, action: #selector(revealConfigFile)), "在访达中显示", "Show in Finder")
+        revealConfigTop.bezelStyle = .rounded
+        let topRow = hstack([loc("预设方案", "Preset", weight: .medium), presetPopup, resetButton, spacer(), openConfigTop, revealConfigTop], spacing: 8)
         let hintRow = hstack([presetHint])
 
         // 录制状态横幅
@@ -354,9 +507,11 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
             dot.image = img
             dot.contentTintColor = .systemRed
         }
-        let cancelCapture = locButton(NSButton(title: "", target: self, action: #selector(cancelCaptureClicked)), "取消", "Cancel")
-        cancelCapture.bezelStyle = .rounded
-        let bannerRow = hstack([dot, bannerText, spacer(), cancelCapture])
+        _ = locButton(cancelCaptureButton, "取消", "Cancel")
+        cancelCaptureButton.target = self
+        cancelCaptureButton.action = #selector(cancelCaptureClicked)
+        cancelCaptureButton.bezelStyle = .rounded
+        let bannerRow = hstack([dot, bannerText, spacer(), cancelCaptureButton])
         bannerRow.translatesAutoresizingMaskIntoConstraints = false
         banner.addSubview(bannerRow)
         bannerHeight = banner.heightAnchor.constraint(equalToConstant: 0)
@@ -375,8 +530,38 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
 
         buildBindingsPane()
         buildParamsPane()
+        buildExcludedPane()
 
-        let root = vstack([topRow, hintRow, banner, hstack([tabs]), bindingsPane, paramsPane], spacing: 10)
+        let footerDivider = NSBox()
+        footerDivider.boxType = .separator
+        footerDivider.translatesAutoresizingMaskIntoConstraints = false
+
+        _ = locButton(revertButton, "放弃更改", "Revert")
+        revertButton.target = self
+        revertButton.action = #selector(revertChanges)
+        revertButton.bezelStyle = .rounded
+
+        _ = locButton(saveButton, "保存", "Save")
+        saveButton.target = self
+        saveButton.action = #selector(saveChanges)
+        saveButton.bezelStyle = .rounded
+        saveButton.keyEquivalent = "\r"
+
+        _ = locButton(exportButton, "导出配置…", "Export…")
+        exportButton.target = self
+        exportButton.action = #selector(exportConfig)
+        exportButton.bezelStyle = .rounded
+        exportButton.toolTip = L("将当前配置导出为 JSON 备份文件", "Export current settings to a JSON backup file")
+
+        _ = locButton(importButton, "导入配置…", "Import…")
+        importButton.target = self
+        importButton.action = #selector(importConfig)
+        importButton.bezelStyle = .rounded
+        importButton.toolTip = L("从 JSON 备份文件导入配置（需点「保存」生效）", "Import settings from a JSON backup file (click “Save” to apply)")
+
+        let footerRow = hstack([exportButton, importButton, dirtyStatusLabel, spacer(), revertButton, saveButton], spacing: 8)
+
+        let root = vstack([topRow, hintRow, banner, hstack([tabs]), bindingsPane, paramsPane, excludedPane, footerDivider, footerRow], spacing: 10)
         root.alignment = .leading
         root.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(root)
@@ -384,23 +569,29 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
             root.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
             root.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 18),
             root.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -18),
-            root.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
+            root.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
             topRow.widthAnchor.constraint(equalTo: root.widthAnchor),
             banner.widthAnchor.constraint(equalTo: root.widthAnchor),
             bindingsPane.widthAnchor.constraint(equalTo: root.widthAnchor),
             paramsPane.widthAnchor.constraint(equalTo: root.widthAnchor),
+            excludedPane.widthAnchor.constraint(equalTo: root.widthAnchor),
+            footerDivider.widthAnchor.constraint(equalTo: root.widthAnchor),
+            footerRow.widthAnchor.constraint(equalTo: root.widthAnchor),
         ])
         paramsPane.isHidden = true
+        excludedPane.isHidden = true
         bindingsPane.setContentHuggingPriority(.init(1), for: .vertical)
         paramsPane.setContentHuggingPriority(.init(1), for: .vertical)
+        excludedPane.setContentHuggingPriority(.init(1), for: .vertical)
 
-        // 录制时：左键点在本窗口内（例如「取消」）照常交给界面
+        // 录制时：只有左键直接点在「取消」按钮上才放行给界面；
+        // 光标停在窗口其他位置时按 1+2 / 1+3 / 1+2+4 也能完整录下左键 1。
         EventInterceptor.shared.captureShouldPassLeftClick = { [weak self] cgPoint in
-            guard let self, let w = self.window, w.isVisible else { return false }
-            let appKitPoint = Self.appKitPoint(fromCG: cgPoint)
-            if w.frame.contains(appKitPoint) { return true }
-            // 弹出的下拉菜单等本程序的其他窗口
-            return NSApp.windows.contains { $0 !== w && $0.isVisible && $0.frame.contains(appKitPoint) }
+            guard let self, let w = self.window, w.isVisible, !self.banner.isHidden else { return false }
+            let screenPoint = Self.appKitPoint(fromCG: cgPoint)
+            let windowPoint = w.convertPoint(fromScreen: screenPoint)
+            let btnPoint = self.cancelCaptureButton.convert(windowPoint, from: nil)
+            return self.cancelCaptureButton.bounds.contains(btnPoint)
         }
     }
 
@@ -493,7 +684,14 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         rerecordButton.action = #selector(startRerecordCapture)
         rerecordButton.bezelStyle = .rounded
 
-        let header = hstack([editorBadge, loc("名称", "Name"), nameField], spacing: 8)
+        editorBetaTag.wantsLayer = true
+        editorBetaTag.layer?.cornerRadius = 4
+        editorBetaTag.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.15).cgColor
+        editorBetaTag.alignment = .center
+        editorBetaTag.translatesAutoresizingMaskIntoConstraints = false
+        editorBetaTag.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        editorBetaTag.isHidden = true
+        let header = hstack([editorBadge, editorBetaTag, loc("名称", "Name"), nameField], spacing: 8)
         let numberRow = hstack([loc("实体按键编号", "Physical Button Number"), numberField, numberStepper, rerecordButton,
                                 loc("（1 = 左键，2 = 右键，3 = 第 3 键…）", "(1 = left, 2 = right, 3 = button 3…)", size: 11, color: .secondaryLabelColor)])
         let warnRow = hstack([duplicateWarning])
@@ -515,13 +713,23 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
                 popup.lastItem?.representedObject = a.rawValue
             }
             popup.translatesAutoresizingMaskIntoConstraints = false
-            popup.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
+            popup.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
             actionPopups[t] = popup
-            grid.addRow(with: [title, popup])
+
+            let scBtn = NSButton(title: "", target: self, action: #selector(shortcutButtonClicked(_:)))
+            scBtn.bezelStyle = .rounded
+            scBtn.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+            scBtn.tag = t.rawValue
+            scBtn.translatesAutoresizingMaskIntoConstraints = false
+            scBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: 112).isActive = true
+            scBtn.isHidden = true
+            shortcutButtons[t] = scBtn
+
+            grid.addRow(with: [title, hstack([popup, scBtn], spacing: 8)])
         }
 
-        let note = loc("修改后需点右上角「保存」才会保存并生效；未保存就关闭窗口会恢复原样。下拉选「无」表示该操作不触发任何动作。",
-                       "Changes apply only after you click Save at the top right; closing the window without saving reverts them. Choose “None” to make an action do nothing.", size: 11, color: .secondaryLabelColor)
+        let note = loc("所有修改需点击右下角「保存」才会写入 config.json 并生效。下拉选「无」表示该操作不触发任何动作。",
+                       "Click “Save” at the bottom right to apply changes to config.json. Choose “None” to make an action do nothing.", size: 11, color: .secondaryLabelColor)
 
         let form = vstack([header, numberRow, warnRow, separator(), grid, spacer(), note], spacing: 10)
         form.translatesAutoresizingMaskIntoConstraints = false
@@ -539,12 +747,26 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         ])
         form.identifier = NSUserInterfaceItemIdentifier("form")
 
+        appScopeButton.bezelStyle = .rounded
+        appScopeButton.target = self
+        appScopeButton.action = #selector(showAppScopeMenu(_:))
+        appScopeButton.imagePosition = .imageLeading
+        appScopeButton.translatesAutoresizingMaskIntoConstraints = false
+        appScopeButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 170).isActive = true
+
+        let appScopeRow = hstack([loc("应用程序", "Application", weight: .medium), appScopeButton, appScopeHint, spacer()], spacing: 8)
+        appScopeRow.translatesAutoresizingMaskIntoConstraints = false
+
         let split = hstack([left, editorContainer], spacing: 14)
         split.alignment = .top
         split.translatesAutoresizingMaskIntoConstraints = false
+        bindingsPane.addSubview(appScopeRow)
         bindingsPane.addSubview(split)
         NSLayoutConstraint.activate([
-            split.topAnchor.constraint(equalTo: bindingsPane.topAnchor),
+            appScopeRow.topAnchor.constraint(equalTo: bindingsPane.topAnchor),
+            appScopeRow.leadingAnchor.constraint(equalTo: bindingsPane.leadingAnchor),
+            appScopeRow.trailingAnchor.constraint(equalTo: bindingsPane.trailingAnchor),
+            split.topAnchor.constraint(equalTo: appScopeRow.bottomAnchor, constant: 10),
             split.bottomAnchor.constraint(equalTo: bindingsPane.bottomAnchor),
             split.leadingAnchor.constraint(equalTo: bindingsPane.leadingAnchor),
             split.trailingAnchor.constraint(equalTo: bindingsPane.trailingAnchor),
@@ -574,9 +796,9 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
     private func actionTitle(_ a: GestureAction, trigger: Trigger) -> String {
         switch a {
         case .passthrough:
-            return trigger == .shortPress || trigger == .doubleTap ? L("默认（原样点击）", "Default (Pass-Through Click)") : L("默认", "Default")
+            return L("默认", "Default")
         case .none:
-            return trigger == .shortPress ? L("无（吞掉，不响应）", "None (Ignore)") : L("无", "None")
+            return L("无", "None")
         default:
             return a.displayName
         }
@@ -623,10 +845,34 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         let title3 = loc("灵敏度", "Sensitivity", weight: .semibold)
         let title4 = loc("判定参数", "Detection", weight: .semibold)
 
-        let openConfig = locButton(NSButton(title: "", target: self, action: #selector(openConfigFile)), "在编辑器中打开 config.json…", "Open config.json in Editor…")
-        openConfig.bezelStyle = .rounded
-        let reveal = locButton(NSButton(title: "", target: self, action: #selector(revealConfigFile)), "在访达中显示", "Show in Finder")
-        reveal.bezelStyle = .rounded
+        func chordWindowRow() -> NSView {
+            let s = NSSlider(value: 60, minValue: 0, maxValue: 5000, target: self, action: #selector(sliderChanged(_:)))
+            s.identifier = NSUserInterfaceItemIdentifier("chordWindow")
+            s.isContinuous = true
+            s.translatesAutoresizingMaskIntoConstraints = false
+            s.widthAnchor.constraint(equalToConstant: 260).isActive = true
+
+            chordWindowField.delegate = self
+            chordWindowField.alignment = .right
+            chordWindowField.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            chordWindowField.formatter = {
+                let f = NumberFormatter()
+                f.allowsFloats = false
+                f.minimum = 0
+                f.maximum = 5000
+                return f
+            }()
+            chordWindowField.translatesAutoresizingMaskIntoConstraints = false
+            chordWindowField.widthAnchor.constraint(equalToConstant: 52).isActive = true
+
+            sliders["chordWindow"] = (s, chordWindowField, "ms")
+            let t = loc("组合键同时窗口", "Chord Timing Window")
+            t.translatesAutoresizingMaskIntoConstraints = false
+            t.widthAnchor.constraint(equalToConstant: 130).isActive = true
+            let h = loc("建议60ms左右", "Suggest ~60ms", size: 11, color: .tertiaryLabelColor)
+            sliderLabels["chordWindow"] = (t, "组合键同时窗口", "Chord Timing Window", h, "建议60ms左右", "Suggest ~60ms")
+            return hstack([t, s, chordWindowField, chordWindowUnitLabel, h], spacing: 8)
+        }
 
         longLeftSlider.target = self
         longLeftSlider.action = #selector(longLeftSliderChanged(_:))
@@ -637,15 +883,17 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         longLeftValue.translatesAutoresizingMaskIntoConstraints = false
         longLeftValue.widthAnchor.constraint(equalToConstant: 64).isActive = true
         let longLeftTitle = loc("向左长滚打开通知中心的持续时间", "Hold time for long left roll to open Notification Center")
+        longLeftTitleLabel = longLeftTitle
         longLeftTitle.translatesAutoresizingMaskIntoConstraints = false
         longLeftTitle.widthAnchor.constraint(equalToConstant: 130).isActive = true
         longLeftTitle.maximumNumberOfLines = 3
         longLeftTitle.lineBreakMode = .byWordWrapping
-        let longLeftHint = loc("按住按键 2 向左滚球，从识别为左滚起持续达到此时长再松手 = 通知中心；更早松手 = 后退。拖动后点窗口右上角「保存」生效。",
-                               "Hold button 2 and roll left: release after this time = Notification Center; release earlier = Back. Click Save at the top right to apply.",
+        let longLeftHint = loc("按住按键 2 向左滚球，从识别为左滚起持续达到此时长再松手 = 通知中心；更早松手 = 后退。拖动后点窗口右下角「保存」生效。",
+                               "Hold button 2 and roll left: release after this time = Notification Center; release earlier = Back. Click Save at the bottom right to apply.",
                                size: 11, color: .tertiaryLabelColor)
         longLeftHint.maximumNumberOfLines = 3
         longLeftHint.lineBreakMode = .byWordWrapping
+        longLeftHintLabel = longLeftHint
 
         dragHoldSlider.target = self
         dragHoldSlider.action = #selector(dragHoldSliderChanged(_:))
@@ -656,15 +904,17 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         dragHoldValue.translatesAutoresizingMaskIntoConstraints = false
         dragHoldValue.widthAnchor.constraint(equalToConstant: 64).isActive = true
         let dragHoldTitle = loc("三指拖移读秒", "Three-Finger Drag Hold Time")
+        dragHoldTitleLabel = dragHoldTitle
         dragHoldTitle.translatesAutoresizingMaskIntoConstraints = false
         dragHoldTitle.widthAnchor.constraint(equalToConstant: 130).isActive = true
         dragHoldTitle.maximumNumberOfLines = 3
         dragHoldTitle.lineBreakMode = .byWordWrapping
-        let dragHoldHint = loc("按住按键 3 且滚球不动，指针旁的圆圈读满此时长后进入拖动模式；进入后不用再按住按键 3，拖动模式会一直保持，直接滚球即可拖动，再按一下按键 3 放下并退出。读满前松开 = 短按，读满前滚球 = 原来的滑动手势。拖动后点窗口右上角「保存」生效。",
-                               "Hold button 3 with the ball still: when the ring beside the pointer fills after this time, drag mode starts. After that you don't need to keep holding button 3: drag mode stays on, roll the ball to drag, and press button 3 again to drop and exit. Release before it fills = short press; roll before it fills = the usual swipe. Click Save at the top right to apply.",
+        let dragHoldHint = loc("按住按键 3 且滚球不动，指针旁的圆圈读满此时长后进入拖动模式；进入后不用再按住按键 3，拖动模式会一直保持，直接滚球即可拖动，再按一下按键 3 放下并退出。读满前松开 = 短按，读满前滚球 = 原来的滑动手势。拖动后点窗口右下角「保存」生效。",
+                               "Hold button 3 with the ball still: when the ring beside the pointer fills after this time, drag mode starts. After that you don't need to keep holding button 3: drag mode stays on, roll the ball to drag, and press button 3 again to drop and exit. Release before it fills = short press; roll before it fills = the usual swipe. Click Save at the bottom right to apply.",
                                size: 11, color: .tertiaryLabelColor)
         dragHoldHint.maximumNumberOfLines = 4
         dragHoldHint.lineBreakMode = .byWordWrapping
+        dragHoldHintLabel = dragHoldHint
 
         let stack = vstack([
             title1,
@@ -682,13 +932,12 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
             separator(),
             title4,
             sliderRow("doubleTap", title: ("双击判定窗口", "Double-Tap Window"), min: 100, max: 350, unit: "ms", hint: ("两下之间最长间隔", "Longest gap between two taps")),
+            chordWindowRow(),
             sliderRow("drag", title: ("拖拽触发阈值", "Drag Threshold"), min: 8, max: 40, unit: "px", hint: ("滚球移动超过此距离才算拖动", "Rolling farther than this counts as a drag")),
             hstack([longLeftTitle, longLeftSlider, longLeftValue], spacing: 8),
             hstack([spacerView(130), longLeftHint], spacing: 8),
             hstack([dragHoldTitle, dragHoldSlider, dragHoldValue], spacing: 8),
             hstack([spacerView(130), dragHoldHint], spacing: 8),
-            separator(),
-            hstack([openConfig, reveal, loc("高级用户可直接编辑配置文件", "Advanced users can edit the config file directly", size: 11, color: .secondaryLabelColor)]),
         ], spacing: 9)
         stack.translatesAutoresizingMaskIntoConstraints = false
         let scroll = NSScrollView()
@@ -721,14 +970,194 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         return v
     }
 
+    private func buildExcludedPane() {
+        let desc = loc(
+            "切换到以下应用时，TrackballPad 会自动暂停手势拦截并将轨迹球事件原样放行，避免与鼠标/轨迹球驱动的应用专属映射冲突。",
+            "When any of the apps below is active, TrackballPad automatically pauses gestures and passes trackball events through, avoiding conflicts with per-app driver profiles.",
+            size: 12, color: .secondaryLabelColor
+        )
+        desc.lineBreakMode = .byWordWrapping
+        desc.maximumNumberOfLines = 0
+
+        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("excludedApp"))
+        col.resizingMask = .autoresizingMask
+        excludedTable.addTableColumn(col)
+        excludedTable.headerView = nil
+        excludedTable.rowHeight = 46
+        excludedTable.style = .inset
+        excludedTable.allowsMultipleSelection = true
+        excludedTable.dataSource = self
+        excludedTable.delegate = self
+        excludedTable.backgroundColor = .clear
+
+        let scroll = NSScrollView()
+        scroll.documentView = excludedTable
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+
+        let listBox = NSView()
+        listBox.wantsLayer = true
+        listBox.layer?.cornerRadius = 10
+        listBox.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor
+        listBox.translatesAutoresizingMaskIntoConstraints = false
+        listBox.addSubview(scroll)
+
+        excludedEmptyHint.translatesAutoresizingMaskIntoConstraints = false
+        excludedEmptyHint.alignment = .center
+        localizedLabels.append((
+            excludedEmptyHint,
+            "还没有排除的应用。点击下方按钮添加，或在菜单栏里一键排除当前应用。",
+            "No excluded apps yet. Add one below, or exclude the active app directly from the menu bar."
+        ))
+        listBox.addSubview(excludedEmptyHint)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: listBox.topAnchor, constant: 6),
+            scroll.leadingAnchor.constraint(equalTo: listBox.leadingAnchor, constant: 4),
+            scroll.trailingAnchor.constraint(equalTo: listBox.trailingAnchor, constant: -4),
+            scroll.bottomAnchor.constraint(equalTo: listBox.bottomAnchor, constant: -6),
+            excludedEmptyHint.centerXAnchor.constraint(equalTo: listBox.centerXAnchor),
+            excludedEmptyHint.centerYAnchor.constraint(equalTo: listBox.centerYAnchor),
+            excludedEmptyHint.leadingAnchor.constraint(greaterThanOrEqualTo: listBox.leadingAnchor, constant: 16),
+            excludedEmptyHint.trailingAnchor.constraint(lessThanOrEqualTo: listBox.trailingAnchor, constant: -16),
+        ])
+
+        _ = locButton(addAppButton, "＋ 选择应用…", "+ Choose App…")
+        addAppButton.target = self
+        addAppButton.action = #selector(chooseExcludedApp)
+        addAppButton.bezelStyle = .rounded
+
+        _ = locButton(addRunningAppButton, "从运行中应用添加 ▾", "Add Running App ▾")
+        addRunningAppButton.target = self
+        addRunningAppButton.action = #selector(showRunningAppsMenu(_:))
+        addRunningAppButton.bezelStyle = .rounded
+
+        _ = locButton(removeExcludedButton, "－ 移除", "− Remove")
+        removeExcludedButton.target = self
+        removeExcludedButton.action = #selector(removeSelectedExcludedApps)
+        removeExcludedButton.bezelStyle = .rounded
+
+        let btnRow = hstack([addAppButton, addRunningAppButton, removeExcludedButton, spacer()], spacing: 8)
+        let layout = vstack([desc, listBox, btnRow], spacing: 10)
+        layout.translatesAutoresizingMaskIntoConstraints = false
+        excludedPane.addSubview(layout)
+        NSLayoutConstraint.activate([
+            layout.topAnchor.constraint(equalTo: excludedPane.topAnchor, constant: 4),
+            layout.leadingAnchor.constraint(equalTo: excludedPane.leadingAnchor),
+            layout.trailingAnchor.constraint(equalTo: excludedPane.trailingAnchor),
+            layout.bottomAnchor.constraint(equalTo: excludedPane.bottomAnchor),
+            desc.widthAnchor.constraint(equalTo: layout.widthAnchor),
+            listBox.widthAnchor.constraint(equalTo: layout.widthAnchor),
+            btnRow.widthAnchor.constraint(equalTo: layout.widthAnchor),
+        ])
+        listBox.setContentHuggingPriority(.init(1), for: .vertical)
+    }
+
+    private func appDisplayInfo(for bundleId: String) -> (name: String, icon: NSImage) {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            let bundle = Bundle(url: url)
+            let name = (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? FileManager.default.displayName(atPath: url.path)
+            return (name, icon)
+        }
+        if let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleId }) {
+            let icon = running.icon ?? NSWorkspace.shared.icon(for: .applicationBundle)
+            return (running.localizedName ?? bundleId, icon)
+        }
+        let fallbackIcon = NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)
+            ?? NSWorkspace.shared.icon(for: .applicationBundle)
+        return (bundleId, fallbackIcon)
+    }
+
     // MARK: 刷新
 
-    /// 配置变化（本窗口修改、菜单切换预设或外部编辑 config.json）后刷新
+    /// 外部配置变化（菜单切换预设、快捷键排除应用或外部编辑 config.json）后刷新
     func configDidChange() {
         guard built, window?.isVisible == true else { return }
-        // 外部改动（菜单切换预设、手动编辑 config.json）：没有未保存修改时同步草稿
-        if draft == nil || !isDirty { draft = savedConfig }
+        if !isDirty {
+            draftConfig = ConfigManager.shared.config
+            refreshAll()
+        } else {
+            updateSaveBar()
+        }
+    }
+
+    private func updateSaveBar() {
+        let editable = hasPermission
+        let dirty = isDirty
+        saveButton.isEnabled = editable && dirty
+        revertButton.isEnabled = editable && dirty
+        window?.isDocumentEdited = editable && dirty
+        if !editable {
+            dirtyStatusLabel.textColor = .secondaryLabelColor
+            dirtyStatusLabel.stringValue = L("更新前建议导出配置。", "Tip: Export settings before updating.")
+        } else if dirty {
+            dirtyStatusLabel.textColor = .systemOrange
+            dirtyStatusLabel.stringValue = L("有未保存的更改 — 点击「保存」后正式生效", "Unsaved changes — click “Save” to apply")
+        } else {
+            dirtyStatusLabel.textColor = .secondaryLabelColor
+            dirtyStatusLabel.stringValue = L("所有设置已保存", "All settings saved")
+        }
+    }
+
+    private func updateDraft(_ mutate: (inout AppConfig) -> Void) {
+        mutate(&draftConfig)
+        updateSaveBar()
+    }
+
+    private func commitPendingTextEdits() {
+        if let combo = selectedCombo, nameField.currentEditor() != nil,
+           let m = activeButtons.first(where: { $0.effectiveButtons == combo }),
+           PresetLibrary.displayLabel(m.label, buttonNumber: m.buttonNumber) != nameField.stringValue {
+            let text = nameField.stringValue
+            mutateActiveButtons { list in
+                if let i = list.firstIndex(where: { $0.effectiveButtons == combo }) {
+                    list[i].label = text
+                }
+            }
+        }
+        if numberField.isEnabled, numberField.currentEditor() != nil {
+            let newNumber = numberField.integerValue
+            if let old = selectedCombo, old.count == 1, newNumber >= 1, [newNumber] != old,
+               !activeButtons.contains(where: { $0.effectiveButtons == [newNumber] }) {
+                selectedCombo = [newNumber]
+                mutateActiveButtons { list in
+                    if let i = list.firstIndex(where: { $0.effectiveButtons == old }) {
+                        list[i].chordButtons = []
+                        list[i].buttonNumber = newNumber
+                    }
+                }
+            }
+        }
+        if chordWindowField.currentEditor() != nil {
+            applyChordWindowFieldValue()
+        }
+    }
+
+    @objc private func saveChanges() {
+        commitPendingTextEdits()
+        window?.makeFirstResponder(nil)
+        let saved = draftConfig
+        ConfigManager.shared.update { c in
+            c = saved
+        }
+        draftConfig = ConfigManager.shared.config
         refreshAll()
+        flash(L("设置已保存并生效 ✓", "Settings saved and applied ✓"))
+    }
+
+    @objc private func revertChanges() {
+        window?.makeFirstResponder(nil)
+        draftConfig = ConfigManager.shared.config
+        if let id = selectedProfileBundleId, draftConfig.profile(for: id) == nil {
+            selectedProfileBundleId = nil
+        }
+        selectedCombo = nil
+        refreshAll()
+        flash(L("已放弃未保存的更改，恢复为上次保存的状态。", "Reverted unsaved changes."))
     }
 
     private func refreshAll() {
@@ -746,16 +1175,21 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
             : L("选择预设会替换全部按键映射（灵敏度等参数保留）。适用于任何多键轨迹球，也可录制按键自行调整。",
                 "Choosing a preset replaces all button mappings (sensitivity and other settings are kept). Works with any multi-button trackball; you can also record buttons and adjust them yourself.")
 
+        if let id = selectedProfileBundleId, c.profile(for: id) == nil {
+            selectedProfileBundleId = nil
+        }
+        updateAppScopeButton()
+
         // 列表
         let list = buttons
-        if selectedNumber == nil || !list.contains(where: { $0.buttonNumber == selectedNumber }) {
-            selectedNumber = list.first?.buttonNumber
+        if selectedCombo == nil || !list.contains(where: { $0.effectiveButtons == selectedCombo }) {
+            selectedCombo = list.first?.effectiveButtons
         }
         table.reloadData()
-        if let n = selectedNumber, let row = list.firstIndex(where: { $0.buttonNumber == n }) {
+        if let combo = selectedCombo, let row = list.firstIndex(where: { $0.effectiveButtons == combo }) {
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
-        removeButton.isEnabled = selectedNumber != nil
+        removeButton.isEnabled = selectedCombo != nil
         refreshEditor()
 
         // 参数
@@ -769,23 +1203,148 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         setSlider("zoom", c.zoomSensitivity)
         setSlider("rotation", abs(c.rotationSensitivity))
         setSlider("doubleTap", c.doubleTapIntervalMs)
+        setSlider("chordWindow", c.chordSimultaneousWindowMs)
         setSlider("drag", c.dragThresholdPx)
         longLeftSlider.doubleValue = c.longLeftSwipeDurationMs
         longLeftValue.stringValue = "\(Int(c.longLeftSwipeDurationMs.rounded())) ms"
         dragHoldSlider.doubleValue = Self.clampDragHold(c.threeFingerDragHoldSeconds)
         dragHoldValue.stringValue = String(format: "%.1f s", Self.clampDragHold(c.threeFingerDragHoldSeconds))
-        updateSaveStatus()
+
+        // 排除的应用
+        excludedTable.reloadData()
+        excludedEmptyHint.isHidden = !excludedApps.isEmpty
+        removeExcludedButton.isEnabled = !excludedTable.selectedRowIndexes.isEmpty
+
+        // 只有当全局或任一应用配置中存在组合键时，才允许调节「组合键同时窗口」
+        let hasChord = c.buttons.contains(where: { $0.isChord })
+            || c.appProfiles.contains(where: { $0.buttons.contains(where: { $0.isChord }) })
+        if let (s, field, _) = sliders["chordWindow"] {
+            s.isEnabled = hasChord
+            field.isEnabled = hasChord
+            field.isEditable = hasChord
+            field.textColor = hasChord ? .labelColor : .disabledControlTextColor
+            field.alphaValue = hasChord ? 1.0 : 0.55
+            chordWindowUnitLabel.textColor = hasChord ? .secondaryLabelColor : .disabledControlTextColor
+            if let (tl, _, _, hl, _, _) = sliderLabels["chordWindow"] {
+                tl.textColor = hasChord ? .labelColor : .disabledControlTextColor
+                hl.textColor = hasChord ? .tertiaryLabelColor : .disabledControlTextColor
+            }
+        }
+
+        applyPermissionLock(hasPermission)
+        updateSaveBar()
+    }
+
+    /// 未授予辅助功能权限时，禁用并灰显所有修改类控件（仅允许切换标签页与选中列表查看）
+    private func applyPermissionLock(_ editable: Bool) {
+        let alpha: CGFloat = editable ? 1.0 : 0.55
+        let labelColor: NSColor = editable ? .labelColor : .disabledControlTextColor
+        let secondaryColor: NSColor = editable ? .secondaryLabelColor : .disabledControlTextColor
+        let tertiaryColor: NSColor = editable ? .tertiaryLabelColor : .disabledControlTextColor
+
+        // 顶部提示与按钮
+        if !editable {
+            presetHint.textColor = .systemOrange
+            presetHint.stringValue = L("⚠︎ 需要辅助功能权限才能修改（菜单栏顶部授权，无效请删旧重授）。",
+                                       "⚠︎ Accessibility required to edit (grant in menu bar; re-add if invalid).")
+        } else {
+            presetHint.textColor = .secondaryLabelColor
+        }
+        presetPopup.isEnabled = editable
+        presetPopup.alphaValue = alpha
+        resetButton.isEnabled = editable
+        resetButton.alphaValue = alpha
+        openConfigTop.isEnabled = editable
+        openConfigTop.alphaValue = alpha
+        exportButton.isEnabled = true
+        exportButton.alphaValue = 1.0
+        importButton.isEnabled = editable
+        importButton.alphaValue = alpha
+
+        // 按键绑定页
+        appScopeButton.isEnabled = editable
+        appScopeButton.alphaValue = alpha
+        sideAddButton.isEnabled = editable && banner.isHidden
+        sideAddButton.alphaValue = alpha
+        removeButton.isEnabled = editable && selectedCombo != nil
+        removeButton.alphaValue = alpha
+
+        let m = selectedMapping()
+        let isChord = m?.isChord ?? false
+        nameField.isEnabled = editable
+        nameField.isEditable = editable
+        nameField.alphaValue = alpha
+        numberField.isEnabled = editable && !isChord
+        numberField.isEditable = editable && !isChord
+        numberField.alphaValue = (editable && !isChord) ? 1.0 : 0.55
+        numberStepper.isEnabled = editable && !isChord
+        numberStepper.alphaValue = (editable && !isChord) ? 1.0 : 0.55
+        rerecordButton.isEnabled = editable && banner.isHidden
+        rerecordButton.alphaValue = alpha
+        for (_, popup) in actionPopups {
+            popup.isEnabled = editable
+            popup.alphaValue = alpha
+        }
+        for (_, btn) in shortcutButtons {
+            btn.isEnabled = editable
+            btn.alphaValue = alpha
+        }
+
+        // 手势与灵敏度页
+        enginePopup.isEnabled = editable
+        enginePopup.alphaValue = alpha
+        naturalSwitch.isEnabled = editable
+        naturalSwitch.alphaValue = alpha
+        lockSwitch.isEnabled = editable
+        lockSwitch.alphaValue = alpha
+        reverseRotation.isEnabled = editable
+        reverseRotation.alphaValue = alpha
+
+        let c = config
+        let hasChord = c.buttons.contains(where: { $0.isChord })
+            || c.appProfiles.contains(where: { $0.buttons.contains(where: { $0.isChord }) })
+        for (key, (s, field, _)) in sliders {
+            let allow = editable && (key != "chordWindow" || hasChord)
+            s.isEnabled = allow
+            s.alphaValue = allow ? 1.0 : 0.55
+            field.isEnabled = allow
+            if key == "chordWindow" { field.isEditable = allow }
+            field.textColor = allow ? .labelColor : .disabledControlTextColor
+            field.alphaValue = allow ? 1.0 : 0.55
+            if let (tl, _, _, hl, _, _) = sliderLabels[key] {
+                tl.textColor = allow ? .labelColor : .disabledControlTextColor
+                hl.textColor = allow ? .tertiaryLabelColor : .disabledControlTextColor
+            }
+            if key == "chordWindow" {
+                chordWindowUnitLabel.textColor = allow ? .secondaryLabelColor : .disabledControlTextColor
+            }
+        }
+        longLeftSlider.isEnabled = editable
+        longLeftSlider.alphaValue = alpha
+        longLeftValue.textColor = secondaryColor
+        longLeftTitleLabel?.textColor = labelColor
+        longLeftHintLabel?.textColor = tertiaryColor
+
+        dragHoldSlider.isEnabled = editable
+        dragHoldSlider.alphaValue = alpha
+        dragHoldValue.textColor = secondaryColor
+        dragHoldTitleLabel?.textColor = labelColor
+        dragHoldHintLabel?.textColor = tertiaryColor
+
+        // 排除的应用页
+        addAppButton.isEnabled = editable
+        addAppButton.alphaValue = alpha
+        addRunningAppButton.isEnabled = editable
+        addRunningAppButton.alphaValue = alpha
+        removeExcludedButton.isEnabled = editable && !excludedTable.selectedRowIndexes.isEmpty
+        removeExcludedButton.alphaValue = alpha
     }
 
     @objc private func longLeftSliderChanged(_ sender: NSSlider) {
         let v = (sender.doubleValue / 10).rounded() * 10
         sender.doubleValue = v
-        var d = draft ?? savedConfig
-        d.longLeftSwipeDurationMs = v
-        draft = d
         longLeftValue.stringValue = "\(Int(v)) ms"
-        saveStatus.stringValue = ""
-        updateSaveStatus()
+        updateDraft { $0.longLeftSwipeDurationMs = v }
     }
 
     private static func clampDragHold(_ v: Double) -> Double {
@@ -795,27 +1354,45 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
     @objc private func dragHoldSliderChanged(_ sender: NSSlider) {
         let v = (sender.doubleValue * 10).rounded() / 10
         sender.doubleValue = v
-        var d = draft ?? savedConfig
-        d.threeFingerDragHoldSeconds = v
-        draft = d
         dragHoldValue.stringValue = String(format: "%.1f s", v)
-        saveStatus.stringValue = ""
-        updateSaveStatus()
+        updateDraft { $0.threeFingerDragHoldSeconds = v }
     }
 
     private func setSlider(_ key: String, _ value: Double) {
         guard let (s, v, unit) = sliders[key] else { return }
+        if key == "chordWindow" {
+            let clamped = min(5000, max(0, value.rounded()))
+            s.doubleValue = clamped
+            if v.currentEditor() == nil {
+                v.integerValue = Int(clamped)
+            }
+            return
+        }
         s.doubleValue = value
         v.stringValue = formatValue(value, unit: unit)
     }
 
+    private func applyChordWindowFieldValue() {
+        let raw = chordWindowField.integerValue
+        let clamped = Double(min(5000, max(0, raw)))
+        chordWindowField.integerValue = Int(clamped)
+        if let (s, _, _) = sliders["chordWindow"] {
+            s.doubleValue = clamped
+        }
+        if draftConfig.chordSimultaneousWindowMs != clamped {
+            updateDraft { $0.chordSimultaneousWindowMs = clamped }
+        }
+    }
+
     private func formatValue(_ v: Double, unit: String) -> String {
-        unit == "×" ? String(format: "%.2f ×", v) : "\(Int(v.rounded())) \(unit)"
+        if unit == "×" { return String(format: "%.2f ×", v) }
+        if unit == "ms", v >= 1000 { return String(format: "%.2f s", v / 1000.0) }
+        return "\(Int(v.rounded())) \(unit)"
     }
 
     private func selectedMapping() -> ButtonMapping? {
-        guard let n = selectedNumber else { return nil }
-        return config.buttons.first { $0.buttonNumber == n }
+        guard let combo = selectedCombo else { return nil }
+        return activeButtons.first { $0.effectiveButtons == combo }
     }
 
     private func refreshEditor() {
@@ -827,25 +1404,57 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         }
         form?.isHidden = false
         emptyHint.isHidden = true
-        editorBadge.set(m.buttonNumber)
-        if nameField.currentEditor() == nil { nameField.stringValue = PresetLibrary.displayLabel(m.label, buttonNumber: m.buttonNumber) }
-        if numberField.currentEditor() == nil { numberField.integerValue = m.buttonNumber }
-        numberStepper.integerValue = m.buttonNumber
-        let dup = config.buttons.filter { $0.buttonNumber == m.buttonNumber }.count > 1
-        duplicateWarning.stringValue = dup ? L("⚠︎ 有多个条目使用了编号 \(m.buttonNumber)，只有第一个会生效。", "⚠︎ More than one entry uses number \(m.buttonNumber); only the first one takes effect.") : ""
+        editorBadge.set(m)
+        editorBetaTag.isHidden = !m.isChord
+        if nameField.currentEditor() == nil {
+            nameField.stringValue = m.isChord && m.label.isEmpty
+                ? L("组合键 \(m.comboDescription)", "Chord \(m.comboDescription)")
+                : PresetLibrary.displayLabel(m.label, buttonNumber: m.buttonNumber)
+        }
+        if m.isChord {
+            numberField.stringValue = m.comboDescription
+            numberField.isEnabled = false
+            numberStepper.isEnabled = false
+        } else {
+            if numberField.currentEditor() == nil { numberField.integerValue = m.buttonNumber }
+            numberStepper.integerValue = m.buttonNumber
+            numberField.isEnabled = true
+            numberStepper.isEnabled = true
+        }
+        let dup = activeButtons.filter { $0.effectiveButtons == m.effectiveButtons }.count > 1
+        duplicateWarning.stringValue = dup
+            ? L("⚠︎ 有多个条目使用了 \(m.comboDescription)，只有第一个会生效。", "⚠︎ More than one entry uses \(m.comboDescription); only the first one takes effect.")
+            : (m.isChord ? L("组合键需同时按住 \(m.comboDescription) 触发；如需改键请点「重新录制键号」。", "Chord triggers when \(m.comboDescription) are held together; click “Re-record Button” to change it.") : "")
         for t in Trigger.allCases {
             guard let p = actionPopups[t] else { continue }
             let a = t.get(m)
             if let idx = p.itemArray.firstIndex(where: { ($0.representedObject as? String) == a.rawValue }) {
                 p.selectItem(at: idx)
             }
+            if let btn = shortcutButtons[t] {
+                let isCustom = (a == .customShortcut)
+                btn.isHidden = !isCustom
+                if isCustom {
+                    if capturingShortcutTrigger == t {
+                        btn.title = L("请按下快捷键…", "Press keys…")
+                    } else if let sc = m.shortcut(for: t.slotKey) {
+                        btn.title = sc.displayString
+                    } else {
+                        btn.title = L("点击录制", "Click to Record")
+                    }
+                }
+            }
         }
     }
 
     private func summary(for m: ButtonMapping) -> String {
-        let acts = Trigger.allCases.map { $0.get(m) }.filter { $0 != .none && $0 != .passthrough }
         var names: [String] = []
-        for a in acts where !names.contains(a.displayName) { names.append(a.displayName) }
+        for t in Trigger.allCases {
+            let a = t.get(m)
+            guard a != .none && a != .passthrough else { continue }
+            let label = (a == .customShortcut) ? (m.shortcut(for: t.slotKey)?.displayString ?? a.displayName) : a.displayName
+            if !names.contains(label) { names.append(label) }
+        }
         if names.isEmpty {
             return m.shortPressAction == .passthrough ? L("默认点击", "Default Click") : L("未绑定手势", "No Gestures")
         }
@@ -854,19 +1463,64 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
 
     // MARK: 表格
 
-    func numberOfRows(in tableView: NSTableView) -> Int { buttons.count }
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        if tableView === excludedTable { return excludedApps.count }
+        return buttons.count
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        if tableView === excludedTable {
+            let list = excludedApps
+            guard row < list.count else { return nil }
+            let bundleId = list[row]
+            let info = appDisplayInfo(for: bundleId)
+            let iconView = NSImageView()
+            iconView.image = info.icon
+            iconView.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                iconView.widthAnchor.constraint(equalToConstant: 28),
+                iconView.heightAnchor.constraint(equalToConstant: 28),
+            ])
+            let name = label(info.name, size: 13, weight: .medium)
+            name.lineBreakMode = .byTruncatingTail
+            let sub = label(bundleId, size: 11, color: .secondaryLabelColor)
+            sub.lineBreakMode = .byTruncatingTail
+            let text = vstack([name, sub], spacing: 2)
+            let rowStack = hstack([iconView, text], spacing: 10)
+            let cell = NSTableCellView()
+            rowStack.translatesAutoresizingMaskIntoConstraints = false
+            cell.addSubview(rowStack)
+            NSLayoutConstraint.activate([
+                rowStack.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8),
+                rowStack.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -8),
+                rowStack.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            ])
+            return cell
+        }
         let list = buttons
         guard row < list.count else { return nil }
         let m = list[row]
         let badge = BadgeView()
-        badge.set(m.buttonNumber)
-        let name = label(PresetLibrary.displayLabel(m.label, buttonNumber: m.buttonNumber), size: 13, weight: .medium)
+        badge.set(m)
+        let baseName = PresetLibrary.displayLabel(m.label, buttonNumber: m.buttonNumber)
+        let name = label(baseName, size: 13, weight: .medium)
         name.lineBreakMode = .byTruncatingTail
+        let titleRow: NSView
+        if m.isChord {
+            let beta = label("Beta", size: 9, weight: .semibold, color: .systemOrange)
+            beta.wantsLayer = true
+            beta.layer?.cornerRadius = 3
+            beta.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.15).cgColor
+            beta.alignment = .center
+            beta.translatesAutoresizingMaskIntoConstraints = false
+            beta.widthAnchor.constraint(equalToConstant: 28).isActive = true
+            titleRow = hstack([name, beta], spacing: 4)
+        } else {
+            titleRow = name
+        }
         let sub = label(summary(for: m), size: 11, color: .secondaryLabelColor)
         sub.lineBreakMode = .byTruncatingTail
-        let text = vstack([name, sub], spacing: 2)
+        let text = vstack([titleRow, sub], spacing: 2)
         let row = hstack([badge, text], spacing: 10)
         let cell = NSTableCellView()
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -880,34 +1534,48 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        if (notification.object as? NSTableView) === excludedTable {
+            removeExcludedButton.isEnabled = hasPermission && !excludedTable.selectedRowIndexes.isEmpty
+            return
+        }
         guard !refreshing else { return }
         let list = buttons
         let row = table.selectedRow
         guard row >= 0, row < list.count else { return }
-        selectedNumber = list[row].buttonNumber
+        stopShortcutCapture()
+        selectedCombo = list[row].effectiveButtons
         window?.makeFirstResponder(nil)
         refreshing = true
         refreshEditor()
+        applyPermissionLock(hasPermission)
         refreshing = false
-        removeButton.isEnabled = true
     }
 
     // MARK: 配置写入
 
-    /// 修改按键映射并标记为自定义
-    private func updateButtons(_ mutate: (inout [ButtonMapping]) -> Void) {
-        editDraft { c in
-            let before = c.buttons
-            mutate(&c.buttons)
-            if c.buttons != before { c.activePreset = .custom }
+    private func mutateActiveButtons(_ mutate: (inout [ButtonMapping]) -> Void) {
+        updateDraft { c in
+            if let id = selectedProfileBundleId,
+               let idx = c.appProfiles.firstIndex(where: { $0.bundleId == id }) {
+                mutate(&c.appProfiles[idx].buttons)
+            } else {
+                let before = c.buttons
+                mutate(&c.buttons)
+                if c.buttons != before { c.activePreset = .custom }
+            }
         }
+    }
+
+    /// 修改草稿中当前应用范围的按键映射（全局变更时标记为自定义；点击「保存」后生效）
+    private func updateButtons(_ mutate: (inout [ButtonMapping]) -> Void) {
+        mutateActiveButtons(mutate)
         refreshAll()
     }
 
     private func updateSelected(_ mutate: (inout ButtonMapping) -> Void) {
-        guard let n = selectedNumber else { return }
+        guard let combo = selectedCombo else { return }
         updateButtons { list in
-            guard let i = list.firstIndex(where: { $0.buttonNumber == n }) else { return }
+            guard let i = list.firstIndex(where: { $0.effectiveButtons == combo }) else { return }
             mutate(&list[i])
         }
     }
@@ -915,9 +1583,95 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
     // MARK: 动作
 
     @objc private func tabChanged() {
-        let showBindings = tabs.selectedSegment == 0
-        bindingsPane.isHidden = !showBindings
-        paramsPane.isHidden = showBindings
+        stopShortcutCapture()
+        let idx = tabs.selectedSegment
+        bindingsPane.isHidden = idx != 0
+        paramsPane.isHidden = idx != 1
+        excludedPane.isHidden = idx != 2
+    }
+
+    // MARK: 排除的应用动作
+
+    @objc private func chooseExcludedApp() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = L("添加", "Add")
+        guard panel.runModal() == .OK else { return }
+        let ownId = Bundle.main.bundleIdentifier
+        var added = 0
+        updateDraft { c in
+            for url in panel.urls {
+                guard let id = Bundle(url: url)?.bundleIdentifier, !id.isEmpty, id != ownId else { continue }
+                if !c.excludedBundleIds.contains(id) {
+                    c.excludedBundleIds.append(id)
+                    added += 1
+                }
+            }
+        }
+        refreshAll()
+        if added == 0 && !panel.urls.isEmpty {
+            flash(L("所选应用已在排除列表中，或无法读取应用标识。", "Selected app is already excluded or has no bundle identifier."))
+        }
+    }
+
+    @objc private func showRunningAppsMenu(_ sender: NSButton) {
+        let menu = NSMenu()
+        let ownId = Bundle.main.bundleIdentifier
+        var seen = Set<String>()
+        let apps = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .compactMap { app -> (id: String, name: String, icon: NSImage?)? in
+                guard let id = app.bundleIdentifier, !id.isEmpty, id != ownId, seen.insert(id).inserted else { return nil }
+                return (id, app.localizedName ?? id, app.icon)
+            }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+
+        if apps.isEmpty {
+            let empty = NSMenuItem(title: L("没有可添加的运行中应用", "No running apps available"), action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        } else {
+            for app in apps {
+                let item = NSMenuItem(title: app.name, action: #selector(toggleRunningAppExcluded(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = app.id
+                item.state = config.isAppExcluded(app.id) ? .on : .off
+                if let icon = app.icon?.copy() as? NSImage {
+                    icon.size = NSSize(width: 18, height: 18)
+                    item.image = icon
+                }
+                menu.addItem(item)
+            }
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc private func toggleRunningAppExcluded(_ sender: NSMenuItem) {
+        guard let bundleId = sender.representedObject as? String else { return }
+        updateDraft { c in
+            if let idx = c.excludedBundleIds.firstIndex(of: bundleId) {
+                c.excludedBundleIds.remove(at: idx)
+            } else {
+                c.excludedBundleIds.append(bundleId)
+            }
+        }
+        refreshAll()
+    }
+
+    @objc private func removeSelectedExcludedApps() {
+        let selected = excludedTable.selectedRowIndexes
+        guard !selected.isEmpty else { return }
+        let list = excludedApps
+        let toRemove = Set(selected.compactMap { $0 < list.count ? list[$0] : nil })
+        guard !toRemove.isEmpty else { return }
+        updateDraft { c in
+            c.excludedBundleIds.removeAll { toRemove.contains($0) }
+        }
+        refreshAll()
     }
 
     @objc private func presetChanged() {
@@ -925,21 +1679,22 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
               let p = PresetID(rawValue: raw) else { return }
         if p == config.activePreset { refreshAll(); return }
         if p == .custom {
-            // 切换为自定义：保留当前按键作为起点
-            editDraft { $0.activePreset = .custom }
+            // 切换为自定义：保留当前按键作为起点（点击「保存」后生效）
+            updateDraft { $0.activePreset = .custom }
+            refreshAll()
             return
         }
         let alert = NSAlert()
         alert.messageText = L("切换到\(p.shortDisplayName)？", "Switch to \(p.shortDisplayName)?")
-        alert.informativeText = L("这会用该预设替换当前的全部按键映射。灵敏度等参数会保留。", "This replaces all current button mappings with this preset. Sensitivity and other settings are kept.")
+        alert.informativeText = L("这会用该预设替换草稿中的全部按键映射（点击「保存」后正式生效）。灵敏度等参数会保留。", "This replaces all draft button mappings with this preset (click “Save” to apply). Sensitivity and other settings are kept.")
         alert.addButton(withTitle: L("切换", "Switch"))
         alert.addButton(withTitle: L("取消", "Cancel"))
         if alert.runModal() == .alertFirstButtonReturn {
-            editDraft { c in
+            updateDraft { c in
                 c.activePreset = p
                 c.buttons = PresetLibrary.buttons(for: p)
             }
-            selectedNumber = nil
+            selectedCombo = nil
         }
         refreshAll()
     }
@@ -955,11 +1710,11 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         alert.addButton(withTitle: L("重置", "Reset"))
         alert.addButton(withTitle: L("取消", "Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        editDraft { c in
+        updateDraft { c in
             c.activePreset = target
             c.buttons = PresetLibrary.buttons(for: target)
         }
-        selectedNumber = nil
+        selectedCombo = nil
         refreshAll()
     }
 
@@ -972,16 +1727,197 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         alert.addButton(withTitle: L("删除", "Delete"))
         alert.addButton(withTitle: L("取消", "Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let n = m.buttonNumber
-        selectedNumber = nil
-        updateButtons { list in list.removeAll { $0.buttonNumber == n } }
+        let combo = m.effectiveButtons
+        selectedCombo = nil
+        updateButtons { list in list.removeAll { $0.effectiveButtons == combo } }
     }
 
     @objc private func actionChanged(_ sender: NSPopUpButton) {
         guard !refreshing, let t = Trigger(rawValue: sender.tag),
               let raw = sender.selectedItem?.representedObject as? String,
               let a = GestureAction(rawValue: raw) else { return }
+        if a != .customShortcut && capturingShortcutTrigger == t {
+            stopShortcutCapture()
+        }
         updateSelected { m in t.set(&m, a) }
+        if a == .customShortcut, let m = selectedMapping(), m.shortcut(for: t.slotKey) == nil {
+            beginShortcutCapture(for: t)
+        }
+    }
+
+    // MARK: 自定义快捷键录制
+
+    @objc private func shortcutButtonClicked(_ sender: NSButton) {
+        guard let t = Trigger(rawValue: sender.tag) else { return }
+        if capturingShortcutTrigger == t {
+            stopShortcutCapture()
+            refreshEditor()
+        } else {
+            beginShortcutCapture(for: t)
+        }
+    }
+
+    private func beginShortcutCapture(for trigger: Trigger) {
+        stopShortcutCapture()
+        if EventInterceptor.shared.isCapturingButton { EventInterceptor.shared.cancelButtonCapture() }
+        capturingShortcutTrigger = trigger
+        EventInterceptor.shared.isCapturingShortcut = true
+        refreshEditor()
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let activeTrigger = self.capturingShortcutTrigger else { return event }
+            let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            if event.keyCode == 53 && mods.isEmpty { // Esc 取消录制
+                self.stopShortcutCapture()
+                self.refreshEditor()
+                return nil
+            }
+            var cgFlags: CGEventFlags = []
+            if mods.contains(.command) { cgFlags.insert(.maskCommand) }
+            if mods.contains(.control) { cgFlags.insert(.maskControl) }
+            if mods.contains(.option) { cgFlags.insert(.maskAlternate) }
+            if mods.contains(.shift) { cgFlags.insert(.maskShift) }
+            let shortcut = KeyboardShortcutAction(keyCode: Int(event.keyCode), modifiers: cgFlags.rawValue)
+            self.stopShortcutCapture()
+            self.updateSelected { m in
+                m.setShortcut(shortcut, for: activeTrigger.slotKey)
+            }
+            return nil
+        }
+    }
+
+    private func stopShortcutCapture() {
+        if let mon = shortcutMonitor {
+            NSEvent.removeMonitor(mon)
+            shortcutMonitor = nil
+        }
+        capturingShortcutTrigger = nil
+        EventInterceptor.shared.isCapturingShortcut = false
+    }
+
+    // MARK: 分应用选择器
+
+    private func updateAppScopeButton() {
+        if let id = selectedProfileBundleId {
+            let info = appDisplayInfo(for: id)
+            let name = draftConfig.profile(for: id)?.displayName ?? info.name
+            appScopeButton.title = name + "  ▾"
+            if let icon = info.icon.copy() as? NSImage {
+                icon.size = NSSize(width: 16, height: 16)
+                appScopeButton.image = icon
+            } else {
+                appScopeButton.image = nil
+            }
+            appScopeHint.stringValue = L("仅对「\(name)」生效（点击「保存」后应用）", "Applies only to “\(name)” (click “Save” to apply)")
+        } else {
+            appScopeButton.title = L("所有应用程序", "All Applications") + "  ▾"
+            appScopeButton.image = nil
+            appScopeHint.stringValue = L("默认全局规则（未单独配置的应用均使用此设置）", "Global default for apps without a custom profile")
+        }
+    }
+
+    @objc private func showAppScopeMenu(_ sender: NSButton) {
+        stopShortcutCapture()
+        let menu = NSMenu()
+        menu.minimumWidth = max(220, sender.bounds.width)
+
+        for profile in draftConfig.appProfiles {
+            let info = appDisplayInfo(for: profile.bundleId)
+            let title = profile.displayName ?? info.name
+            let isSelected = (selectedProfileBundleId == profile.bundleId)
+            let item = NSMenuItem()
+            item.view = AppProfileMenuItemView(
+                title: title,
+                icon: info.icon,
+                selected: isSelected,
+                deletable: true,
+                onSelect: { [weak self] in
+                    self?.selectedProfileBundleId = profile.bundleId
+                    self?.selectedCombo = nil
+                    self?.refreshAll()
+                },
+                onDelete: { [weak self] in
+                    self?.deleteAppProfile(bundleId: profile.bundleId)
+                }
+            )
+            menu.addItem(item)
+        }
+
+        let allItem = NSMenuItem()
+        allItem.view = AppProfileMenuItemView(
+            title: L("所有应用程序", "All Applications"),
+            icon: nil,
+            selected: selectedProfileBundleId == nil,
+            deletable: false,
+            onSelect: { [weak self] in
+                self?.selectedProfileBundleId = nil
+                self?.selectedCombo = nil
+                self?.refreshAll()
+            }
+        )
+        menu.addItem(allItem)
+
+        menu.addItem(.separator())
+
+        let addItem = NSMenuItem()
+        addItem.view = AppProfileMenuItemView(
+            title: L("添加应用程序", "Add Application"),
+            icon: nil,
+            selected: false,
+            deletable: false,
+            isAddRow: true,
+            onSelect: { [weak self] in
+                self?.chooseProfileApp()
+            }
+        )
+        menu.addItem(addItem)
+
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    private func chooseProfileApp() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = L("添加", "Add")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let bundle = Bundle(url: url),
+              let id = bundle.bundleIdentifier, !id.isEmpty else {
+            flash(L("无法读取所选应用的标识（Bundle ID）。", "Could not read the selected app's Bundle ID."))
+            return
+        }
+        if id == Bundle.main.bundleIdentifier {
+            flash(L("不能添加 TrackballPad 本身。", "Cannot add TrackballPad itself."))
+            return
+        }
+        if let existing = draftConfig.profile(for: id) {
+            selectedProfileBundleId = existing.bundleId
+            selectedCombo = nil
+            refreshAll()
+            return
+        }
+        let info = appDisplayInfo(for: id)
+        let newProfile = AppProfile(bundleId: id, displayName: info.name, buttons: draftConfig.buttons)
+        updateDraft { c in
+            c.appProfiles.append(newProfile)
+        }
+        selectedProfileBundleId = id
+        selectedCombo = nil
+        refreshAll()
+        flash(L("已为「\(info.name)」创建专属配置，已复制全局按键作为起点。", "Created profile for “\(info.name)” starting from global bindings."))
+    }
+
+    private func deleteAppProfile(bundleId: String) {
+        updateDraft { c in
+            c.appProfiles.removeAll { $0.bundleId == bundleId }
+        }
+        if selectedProfileBundleId == bundleId {
+            selectedProfileBundleId = nil
+            selectedCombo = nil
+        }
+        refreshAll()
     }
 
     @objc private func stepperChanged() {
@@ -990,8 +1926,8 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
     }
 
     private func changeNumber(to newNumber: Int) {
-        guard let old = selectedNumber, newNumber >= 1, newNumber != old else { refreshEditor(); return }
-        if config.buttons.contains(where: { $0.buttonNumber == newNumber }) {
+        guard let old = selectedCombo, old.count == 1, newNumber >= 1, [newNumber] != old else { refreshEditor(); return }
+        if activeButtons.contains(where: { $0.effectiveButtons == [newNumber] }) {
             let alert = NSAlert()
             alert.messageText = L("编号 \(newNumber) 已经有绑定了", "Button \(newNumber) already has a binding")
             alert.informativeText = L("请先删除或修改那个条目，或者换一个编号。", "Delete or change that entry first, or choose a different number.")
@@ -999,14 +1935,22 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
             refreshAll()
             return
         }
-        selectedNumber = newNumber
-        updateSelectedNumber(old: old, new: newNumber)
+        selectedCombo = [newNumber]
+        updateSelectedCombo(old: old, new: [newNumber])
     }
 
-    private func updateSelectedNumber(old: Int, new: Int) {
+    private func updateSelectedCombo(old: [Int], new: [Int]) {
+        let normalized = Array(Set(new.filter { $0 >= 1 })).sorted()
+        guard let first = normalized.first else { return }
         updateButtons { list in
-            guard let i = list.firstIndex(where: { $0.buttonNumber == old }) else { return }
-            list[i].buttonNumber = new
+            guard let i = list.firstIndex(where: { $0.effectiveButtons == old }) else { return }
+            if normalized.count >= 2 {
+                list[i].chordButtons = normalized
+                list[i].buttonNumber = first
+            } else {
+                list[i].chordButtons = []
+                list[i].buttonNumber = first
+            }
         }
     }
 
@@ -1019,6 +1963,8 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
             updateSelected { $0.label = text }
         } else if field === numberField {
             changeNumber(to: numberField.integerValue)
+        } else if field === chordWindowField {
+            applyChordWindowFieldValue()
         }
     }
 
@@ -1027,21 +1973,21 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
     @objc private func engineChanged() {
         guard !refreshing, let raw = enginePopup.selectedItem?.representedObject as? String,
               let m = GestureEngineMode(rawValue: raw) else { return }
-        editDraft { $0.gestureEngine = m }
+        updateDraft { $0.gestureEngine = m }
     }
 
     @objc private func toggleChanged(_ sender: NSButton) {
         let on = sender.state == .on
         if sender === naturalSwitch {
-            editDraft { $0.naturalSwipeDirection = on }
+            updateDraft { $0.naturalSwipeDirection = on }
         } else if sender === lockSwitch {
-            editDraft { $0.lockCursorDuringGesture = on }
+            updateDraft { $0.lockCursorDuringGesture = on }
         }
     }
 
     @objc private func reverseRotationChanged() {
         let reverse = reverseRotation.state == .on
-        editDraft { c in
+        updateDraft { c in
             let mag = max(0.1, abs(c.rotationSensitivity))
             c.rotationSensitivity = reverse ? -mag : mag
         }
@@ -1050,19 +1996,26 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
     @objc private func sliderChanged(_ sender: NSSlider) {
         guard let key = sender.identifier?.rawValue else { return }
         var v = sender.doubleValue
-        if key == "doubleTap" || key == "drag" { v = v.rounded() }
+        if key == "doubleTap" || key == "chordWindow" || key == "drag" { v = v.rounded() }
         else { v = (v * 20).rounded() / 20 }
-        editDraft { c in
+        updateDraft { c in
             switch key {
             case "swipe": c.swipeSensitivity = v
             case "zoom": c.zoomSensitivity = v
             case "rotation": c.rotationSensitivity = c.rotationSensitivity < 0 ? -v : v
             case "doubleTap": c.doubleTapIntervalMs = v
+            case "chordWindow": c.chordSimultaneousWindowMs = v
             case "drag": c.dragThresholdPx = v
             default: break
             }
         }
-        if let (_, valueLabel, unit) = sliders[key] { valueLabel.stringValue = formatValue(v, unit: unit) }
+        if let (_, valueLabel, unit) = sliders[key] {
+            if key == "chordWindow" {
+                valueLabel.integerValue = Int(v.rounded())
+            } else {
+                valueLabel.stringValue = formatValue(v, unit: unit)
+            }
+        }
     }
 
     @objc private func openConfigFile() { ConfigManager.shared.openInEditor() }
@@ -1071,11 +2024,70 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         NSWorkspace.shared.activateFileViewerSelecting([ConfigManager.shared.fileURL])
     }
 
+    @objc private func exportConfig() {
+        commitPendingTextEdits()
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        panel.nameFieldStringValue = "TrackballPad-config-\(df.string(from: Date())).json"
+        panel.prompt = L("导出", "Export")
+        panel.title = L("导出自定义配置", "Export Custom Settings")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        do {
+            let data = try enc.encode(draftConfig)
+            try data.write(to: url, options: .atomic)
+            flash(L("已导出配置到「\(url.lastPathComponent)」。", "Exported settings to “\(url.lastPathComponent)”."))
+        } catch {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L("导出失败", "Export Failed")
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+        }
+    }
+
+    @objc private func importConfig() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = L("导入", "Import")
+        panel.title = L("导入自定义配置", "Import Custom Settings")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            let data = try Data(contentsOf: url)
+            let imported = try JSONDecoder().decode(AppConfig.self, from: data)
+            stopShortcutCapture()
+            if EventInterceptor.shared.isCapturingButton { EventInterceptor.shared.cancelButtonCapture() }
+            window?.makeFirstResponder(nil)
+            draftConfig = imported
+            selectedProfileBundleId = nil
+            selectedCombo = nil
+            refreshAll()
+            flash(L("已导入「\(url.lastPathComponent)」，请确认无误后点击右下角「保存」正式生效。",
+                    "Imported “\(url.lastPathComponent)”. Review and click “Save” at the bottom right to apply."))
+        } catch {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L("导入失败", "Import Failed")
+            alert.informativeText = L("所选文件不是有效的 TrackballPad 配置文件。\n\n\(error.localizedDescription)",
+                                      "The selected file is not a valid TrackballPad configuration.\n\n\(error.localizedDescription)")
+            alert.runModal()
+        }
+    }
+
     // MARK: 录制按键
 
     @objc private func startAddCapture() { beginCapture(.add) }
     @objc private func startRerecordCapture() {
-        guard selectedNumber != nil else { return }
+        guard selectedCombo != nil else { return }
         beginCapture(.rerecord)
     }
 
@@ -1083,21 +2095,25 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         guard EventInterceptor.shared.isRunning else {
             let alert = NSAlert()
             alert.messageText = L("还不能录制按键", "Can't Record Buttons Yet")
-            alert.informativeText = L("按键录制需要辅助功能权限，并且事件拦截已经启动。请在菜单栏中检查「辅助功能权限」。\n\n你也可以直接在「实体按键编号」里手动输入编号。",
-                                      "Recording buttons requires Accessibility permission and running event interception. Check “Accessibility” in the menu bar.\n\nYou can also type the number directly into “Physical Button Number”.")
+            alert.informativeText = L("按键录制需要辅助功能权限，并且事件拦截已经启动。请在菜单栏中检查「辅助功能权限」。",
+                                      "Recording buttons requires Accessibility permission and running event interception. Check “Accessibility” in the menu bar.")
             alert.runModal()
             return
         }
         window?.makeFirstResponder(nil)
         captureMode = mode
         bannerText.stringValue = mode == .add
-            ? L("请按下轨迹球上要添加的实体键…（按 Esc 或点「取消」退出；左键请在本窗口以外点击）",
-                "Press the physical button on your trackball to add… (press Esc or click “Cancel” to exit; to record the left button, click outside this window)")
-            : L("请按下要绑定到当前条目的实体键…（按 Esc 或点「取消」退出）",
-                "Press the physical button to assign to this entry… (press Esc or click “Cancel” to exit)")
+            ? L("请按下单键或同时按住组合键（如 1+2、1+2+4），全部松开完成录制…（Esc 或「取消」退出）",
+                "Press a button or hold a chord (e.g. 1+2, 1+2+4), then release all to finish… (Esc or “Cancel” to exit)")
+            : L("请按下要绑定到当前条目的单键或组合键，全部松开完成录制…（Esc 或「取消」退出）",
+                "Press a button or hold a chord to assign, then release all to finish… (Esc or “Cancel” to exit)")
         setBannerVisible(true)
-        EventInterceptor.shared.beginButtonCapture(completion: { [weak self] n in
-            self?.captureFinished(n)
+        EventInterceptor.shared.beginButtonCapture(completion: { [weak self] combo in
+            self?.captureFinished(combo)
+        }, onProgress: { [weak self] combo in
+            let text = combo.map(String.init).joined(separator: "+")
+            self?.bannerText.stringValue = L("正在录制：\(text)（继续按其他键，或全部松开完成）",
+                                            "Recording: \(text) (hold more buttons, or release all to finish)")
         }, onCancel: { [weak self] in
             self?.captureMode = .none
             self?.setBannerVisible(false)
@@ -1115,36 +2131,45 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
         rerecordButton.isEnabled = !visible
     }
 
-    private func captureFinished(_ n: Int) {
+    private func captureFinished(_ rawCombo: [Int]) {
         let mode = captureMode
         captureMode = .none
         setBannerVisible(false)
+        let combo = Array(Set(rawCombo.filter { $0 >= 1 })).sorted()
+        guard let first = combo.first else { return }
+        let desc = combo.map(String.init).joined(separator: "+")
+        let isChord = combo.count >= 2
         switch mode {
         case .add:
-            if config.buttons.contains(where: { $0.buttonNumber == n }) {
-                selectedNumber = n
+            if activeButtons.contains(where: { $0.effectiveButtons == combo }) {
+                selectedCombo = combo
                 refreshAll()
                 bannerText.stringValue = ""
-                flash(L("按键 \(n) 已经在列表中，已为你选中。", "Button \(n) is already in the list and has been selected."))
+                flash(L("\(isChord ? "组合键" : "按键") \(desc) 已经在列表中，已为你选中。",
+                        "\(isChord ? "Chord" : "Button") \(desc) is already in the list and has been selected."))
             } else {
-                selectedNumber = n
+                selectedCombo = combo
                 updateButtons { list in
-                    list.append(ButtonMapping(buttonNumber: n, label: "按键 \(n)", shortPressAction: n <= 2 ? .passthrough : .none))
+                    let defaultLabel = isChord ? "组合键 \(desc)" : "按键 \(first)"
+                    let shortPress: GestureAction = (!isChord && first <= 2) ? .passthrough : .none
+                    list.append(ButtonMapping(buttonNumber: first, chordButtons: isChord ? combo : [], label: defaultLabel, shortPressAction: shortPress))
                 }
-                flash(L("已添加按键 \(n)，请在右侧为它绑定动作。", "Added Button \(n). Assign actions to it on the right."))
+                flash(L("已添加\(isChord ? "组合键" : "按键") \(desc)，请在右侧为它绑定动作。",
+                        "Added \(isChord ? "chord" : "button") \(desc). Assign actions to it on the right."))
             }
         case .rerecord:
-            guard let old = selectedNumber else { return }
-            if n == old { return }
-            if config.buttons.contains(where: { $0.buttonNumber == n }) {
-                selectedNumber = n
+            guard let old = selectedCombo else { return }
+            if combo == old { return }
+            if activeButtons.contains(where: { $0.effectiveButtons == combo }) {
+                selectedCombo = combo
                 refreshAll()
-                flash(L("按键 \(n) 已经有绑定，已切换到那个条目。", "Button \(n) already has a binding; switched to that entry."))
+                flash(L("\(isChord ? "组合键" : "按键") \(desc) 已经有绑定，已切换到那个条目。",
+                        "\(isChord ? "Chord" : "Button") \(desc) already has a binding; switched to that entry."))
                 return
             }
-            selectedNumber = n
-            updateSelectedNumber(old: old, new: n)
-            flash(L("已把键号改为 \(n)。", "Changed the button number to \(n)."))
+            selectedCombo = combo
+            updateSelectedCombo(old: old, new: combo)
+            flash(L("已改为 \(desc)。", "Changed to \(desc)."))
         case .none:
             break
         }
@@ -1163,15 +2188,49 @@ final class KeyBindingWindow: NSObject, NSWindowDelegate, NSTableViewDataSource,
 
     // MARK: 窗口
 
-    func windowWillClose(_ notification: Notification) {
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        stopShortcutCapture()
         if EventInterceptor.shared.isCapturingButton { EventInterceptor.shared.cancelButtonCapture() }
-        // 关闭窗口时丢弃未保存的修改：草稿从未写入，已保存配置和运行中的手势保持原样
-        window?.makeFirstResponder(nil)
-        discardDraft()
+        commitPendingTextEdits()
+        guard isDirty else { return true }
+        let alert = NSAlert()
+        alert.messageText = L("有未保存的更改", "You Have Unsaved Changes")
+        alert.informativeText = L("设置修改后需要点击「保存」才会正式生效。是否在关闭前保存这些更改？",
+                                  "Changes only take effect after clicking “Save”. Would you like to save before closing?")
+        alert.addButton(withTitle: L("保存并关闭", "Save & Close"))
+        alert.addButton(withTitle: L("放弃更改", "Discard"))
+        alert.addButton(withTitle: L("取消", "Cancel"))
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            let saved = draftConfig
+            ConfigManager.shared.update { c in c = saved }
+            draftConfig = ConfigManager.shared.config
+            updateSaveBar()
+            return true
+        case .alertSecondButtonReturn:
+            draftConfig = ConfigManager.shared.config
+            updateSaveBar()
+            return true
+        default:
+            return false
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        stopShortcutCapture()
+        if EventInterceptor.shared.isCapturingButton { EventInterceptor.shared.cancelButtonCapture() }
+        // 关闭时确保丢弃任何未保存草稿
+        draftConfig = ConfigManager.shared.config
+        updateSaveBar()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        // 从系统设置授权后切回窗口，立即刷新锁定状态
+        if built { refreshAll() }
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        // 切到别的程序时，结束文本编辑以保存
+        // 切到别的程序时结束文本编辑（仅写入草稿，不直接生效）
         window?.makeFirstResponder(nil)
     }
 }

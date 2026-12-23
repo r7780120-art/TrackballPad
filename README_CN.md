@@ -18,7 +18,9 @@
 - **原生跟手的妙控板手势**：`native_smooth` 模式直接注入 macOS 原生手势事件，切桌面、调度中心、缩放、旋转都跟着手实时滑动；如遇兼容问题可切换到最稳定的 `shortcut_trigger` 快捷键模式。
 - **为多键轨迹球而生**：把「按几号键」对应成「几根手指」，按住 + 滚球相当于滑动，按住 + 扭球相当于旋转 / 捏合，短按 = 轻点。只产生水平滚动的滚环或扭球同样支持。
 - **支持 macOS 26 与 macOS 27**：macOS 27 起 Dock 改读 CGEvent 内嵌的 IOHIDEvent，TrackballPad 通过内置的 **Private HID Bridge** 在运行时自动适配；私有接口不可用时自动退回快捷键方式。
-- **可视化「按键绑定与设置」窗口**：在菜单栏打开 **按键绑定与设置…**，用 **＋ 录制添加** 直接按下轨迹球上的实体键完成录入，用下拉菜单为每种操作选择动作，切换方案 **A** / **B** / **C** / **自定义**，并用滑块调节手势与灵敏度。窗口里的修改先作为草稿，点右上角 **保存** 后才生效；未保存就关闭窗口会恢复原样。
+- **可视化「按键绑定与设置」窗口（v1.2.0）**：在菜单栏打开 **按键绑定与设置…**，用 **＋ 录制添加** 直接录制单键或组合键（Beta），支持 **分应用配置**、**排除应用**、**自定义快捷键**、方案 **A** / **B** / **C** / **自定义** 切换以及 **导出 / 导入** JSON 配置备份。窗口里的修改先作为草稿，点右下角 **保存** 后才生效；未保存就关闭窗口会提示或恢复原样。
+- **对角线滚球手势**：在上下左右 4 个方向基础上新增 **左上 / 右上 / 左下 / 右下** 斜向滚球绑定；在 `native_smooth` 模式下绑定缩放动作时可沿 45° 方向连续跟手捏合缩放。
+- **权限状态锁定与一键检查更新**：菜单栏将 **辅助功能权限** 置顶于 **暂停手势** 上方。未授权时所有修改类控件自动置灰只读，但 **导出配置…** 保持可用以便更新前备份；**检查更新…** 显示当前版本号，并自动选择最快的更新源（GitCode / GitHub）显示实时进度窗口。
 - **中英文双语界面**：在菜单栏 **语言** › **跟随系统** / **中文** / **English** 中切换，整个界面即时更新，无需重启。
 - **三指拖移模式**：按住按键 3 并保持滚球不动，指针旁会出现进度圆圈，读满（默认 0.8 秒）后进入拖动模式。进入后可以松开按键 3，滚球即为拖动（窗口、文件、文字选区），再按一下按键 3 放下并退出。
 - **按照 Apple 官方触控板手势调试**：手势映射参照 Apple 的 [Mac 触控板手势](https://support.apple.com/en-us/102482) 进行调试。
@@ -47,16 +49,16 @@
 | | | 快速双击 | **智能缩放**（放大 / 还原） |
 | | | 按住 + 向左短滚 / 向右滚球 | 后退 / 前进 |
 | | | 按住 + 向左滚球持续较久（默认 270 ms）再松手 | **通知中心** |
-| | | 按住 + 上下滚球 | **双指缩放**（上推放大、下拉缩小） |
+| | | 按住 + 右上 / 左下滚球 | **双指缩放**（右上放大、左下缩小） |
 | | | 按住 + 扭球 | **双指旋转**（连续跟手） |
 | **按键 3** | 三指 | 短按 | **查词典 / 预览链接**（⌃⌘D） |
 | | | 按住 + 左右滚球 | 左右切换桌面 |
-| | | 按住 + 向上滚球 | 调度中心 |
-| | | 按住 + 向下滚球 | 应用窗口（App Exposé） |
+| | | 按住 + 右上滚球 | 显示桌面 |
+| | | 按住 + 左下滚球 | 启动台 |
 | | | 按住且滚球不动，直到圆圈读满（默认 0.8 秒） | **拖动模式**（近似三指拖移） |
 | **按键 4** | 四指 | 短按 | 无（可自行绑定，例如鼠标中键） |
-| | | 按住 + 向上滚球 | 显示桌面 |
-| | | 按住 + 向下滚球 | 启动台 |
+| | | 按住 + 向上滚球 | 调度中心 |
+| | | 按住 + 向下滚球 | 应用窗口（App Exposé） |
 | | | 按住 + 左右滚球 | 左右切换桌面 / 全屏应用 |
 
 **拖动模式（按键 3）：** 按住按键 3 并保持滚球不动，指针旁的圆圈开始读秒（默认 0.8 秒，可用 **三指拖移读秒** 拉条调整）。读满后进入拖动模式：此时可以松开按键 3，滚球就会像按住鼠标左键一样拖动指针下的内容。再按一下按键 3 放下并退出拖动模式，这一下不会触发查词典。读满前松开按键 3 = 普通短按（查词典）；读满前滚球 = 取消圆圈，照常执行按键 3 原来的滑动手势。拖动过程中按下按键 3 以外的任意按键，会先放下并退出拖动模式，再执行该按键原本的动作。
@@ -129,6 +131,7 @@ open /Applications/TrackballPad.app
 | `activePreset` | `A_four_finger_full` | 当前方案：`A_four_finger_full` / `B_single_button` / `C_dual_top_layered`，手动修改按键后显示为 `custom` |
 | `gestureEngine` | `native_smooth` | `native_smooth`（原生跟手动画）或 `shortcut_trigger`（快捷键触发，最稳定） |
 | `doubleTapIntervalMs` | `180` | 判定「短按两下」的最长间隔（毫秒），只影响配置了 `doubleTapAction` 的按键 |
+| `chordSimultaneousWindowMs` | `60` | 组合键同时按下的判定窗口（毫秒，范围 0～5000） |
 | `rotationSensitivity` | `1.0` | 双指旋转灵敏度；填**负数**可反转旋转方向 |
 | `longLeftSwipeDurationMs` | `270` | 左滚动作是「后退」时，向左滚球持续多少毫秒再松手改为打开通知中心而不是后退（范围 200～1500） |
 | `threeFingerDragHoldSeconds` | `0.8` | 按住按键 3 且滚球不动多少秒后圆圈读满、进入拖动模式（范围 0.3～3.0） |
@@ -139,11 +142,13 @@ open /Applications/TrackballPad.app
 | `scrollTriggerTicks` | `3` | 快捷键模式下扭球累计多少触发一次缩放 |
 | `lockCursorDuringGesture` | `true` | 手势期间指针保持不动 |
 | `naturalSwipeDirection` | `true` | 滑动方向反了就改成 `false` |
+| `excludedBundleIds` | `[]` | 自动暂停手势拦截的应用 Bundle ID 列表 |
+| `appProfiles` | `[]` | 按应用 Bundle ID 覆盖的专属按键绑定 |
 | `language` | `system` | 界面语言：`system`（跟随系统）、`zh`（中文）或 `en`（English） |
 
-每个按键可配置：`shortPressAction`、`doubleTapAction`、`dragUp` / `dragDown` / `dragLeft` / `dragRight`（按住 + 滚球）、`holdScrollUp` / `holdScrollDown`（按住 + 扭球）。
+每个按键可配置：`shortPressAction`、`doubleTapAction`、`dragUp` / `dragDown` / `dragLeft` / `dragRight` / `dragUpLeft` / `dragUpRight` / `dragDownLeft` / `dragDownRight`（按住 + 滚球）、`holdScrollUp` / `holdScrollDown`（按住 + 扭球），以及可选的 `chordButtons`（组合键）和 `customShortcuts`（自定义快捷键）。
 
-可用动作：`none`、`passthrough`、`left_click`、`right_click`、`middle_click`、`spaces_left`、`spaces_right`、`mission_control`、`app_expose`、`show_desktop`、`launchpad`、`notification_center`、`back`、`forward`、`zoom_in`、`zoom_out`、`smart_zoom`、`rotate`、`look_up`。
+可用动作：`none`、`passthrough`、`left_click`、`right_click`、`middle_click`、`spaces_left`、`spaces_right`、`mission_control`、`app_expose`、`show_desktop`、`launchpad`、`notification_center`、`back`、`forward`、`zoom_in`、`zoom_out`、`smart_zoom`、`rotate`、`look_up`、`custom_shortcut`。
 
 ## 🔧 实现说明
 

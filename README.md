@@ -18,7 +18,9 @@
 - **Native, finger-following trackpad gestures.** The `native_smooth` engine injects macOS's native gesture events, so switching Spaces, Mission Control, zoom and rotation follow your hand in real time. The `shortcut_trigger` engine is the most compatible fallback.
 - **Designed for multi-button trackballs.** Button *N* acts like *N* fingers: hold + roll the ball to swipe, hold + twist the ball to rotate or pinch, and a short press counts as a tap. Scroll rings or twist controls that report horizontal scrolling are supported as well.
 - **Supports macOS 26 and macOS 27.** From macOS 27 the Dock reads an IOHIDEvent embedded in the CGEvent; TrackballPad adapts at runtime through its built-in **Private HID Bridge**, and falls back to shortcuts if private APIs are unavailable.
-- **Visual Key Binding & Settings window.** Open **Key Binding & Settings…** from the menu bar to record physical buttons with **+ Record & Add**, pick an action for every trigger from dropdowns, switch between Presets **A** / **B** / **C** / **Custom**, and tune gesture and sensitivity sliders. Edits in the window are kept as a draft until you click **Save** at the top right; closing the window without saving reverts them.
+- **Visual Key Binding & Settings window (v1.2.0).** Open **Key Binding & Settings…** from the menu bar to record physical buttons or button chords (Beta) with **+ Record & Add**, configure **per-app profiles** and **excluded apps**, bind **custom keyboard shortcuts**, switch between Presets **A** / **B** / **C** / **Custom**, and **Export / Import** JSON backups. Edits are kept as a draft until you click **Save** at the bottom right; closing without saving prompts or reverts.
+- **Diagonal roll gestures.** Bind **Hold + Roll Up-Left / Up-Right / Down-Left / Down-Right** in addition to the 4 cardinal directions. Diagonal pinch zoom tracks smoothly along the 45° vector in `native_smooth` mode.
+- **Permission-aware read-only mode & streamlined updates.** The menu bar places **Accessibility** at the top above **Pause Gestures**. Until Accessibility is granted, settings are view-only while **Export…** stays enabled for backups. **Check for Updates…** displays the current version and auto-selects the fastest source (GitCode / GitHub) with a live progress window.
 - **Bilingual interface (English / Chinese).** Switch from the menu bar via **Language** › **Follow System** / **中文** / **English**; the whole interface updates instantly without restarting.
 - **Three-finger drag mode.** Hold Button 3 with the ball still: a progress ring appears beside the pointer, and when it fills (default 0.8 s) drag mode starts. After that you can release Button 3: rolling the ball drags (windows, files, text selections), and pressing Button 3 again drops and exits.
 - **Tuned against Apple's Trackpad gestures.** The gesture mapping follows the [Trackpad gestures on Mac](https://support.apple.com/en-us/102482) documented by Apple.
@@ -47,16 +49,16 @@ Mirrors the Magic Trackpad: the button you hold maps to the number of fingers. T
 | | | Double tap | **Smart zoom** |
 | | | Hold + roll left briefly / roll right | Back / Forward |
 | | | Hold + roll left for longer (default 270 ms) then release | **Notification Center** |
-| | | Hold + roll up / down | **Pinch zoom** (up = zoom in, down = zoom out) |
+| | | Hold + roll up-right / down-left | **Pinch zoom** (up-right = zoom in, down-left = zoom out) |
 | | | Hold + twist | **Rotate** (continuous, follows the twist) |
 | **Button 3** | 3 fingers | Short press | **Look Up / preview link** (⌃⌘D) |
 | | | Hold + roll left / right | Switch Spaces |
-| | | Hold + roll up | Mission Control |
-| | | Hold + roll down | App Exposé |
+| | | Hold + roll up-right | Show Desktop |
+| | | Hold + roll down-left | Launchpad |
 | | | Hold with the ball still until the ring fills (default 0.8 s) | **Drag mode** (approximates three-finger drag) |
 | **Button 4** | 4 fingers | Short press | Unassigned (bind anything, e.g. middle click) |
-| | | Hold + roll up | Show Desktop |
-| | | Hold + roll down | Launchpad |
+| | | Hold + roll up | Mission Control |
+| | | Hold + roll down | App Exposé |
 | | | Hold + roll left / right | Switch Spaces / full-screen apps |
 
 **Drag mode (Button 3):** hold Button 3 and keep the ball still. A ring beside the pointer fills up (default 0.8 s, adjustable with the **Three-Finger Drag Hold Time** slider). When it is full, drag mode starts: you can release Button 3, and rolling the ball now drags whatever is under the pointer, like holding the left mouse button. Press Button 3 again to drop and exit drag mode; that press does not trigger Look Up. If you release Button 3 before the ring fills, it is a normal short press (Look Up). If you roll the ball before the ring fills, the ring is cancelled and the usual Button 3 swipe runs. Pressing any button other than Button 3 while dragging drops and exits drag mode first, then runs that button's normal action.
@@ -127,6 +129,7 @@ Created on first launch. Save the file and it **reloads automatically**, or clic
 | `activePreset` | `A_four_finger_full` | `A_four_finger_full` / `B_single_button` / `C_dual_top_layered`; shows `custom` after manual button edits |
 | `gestureEngine` | `native_smooth` | `native_smooth` (native animated gestures) or `shortcut_trigger` (shortcut fallback, most compatible) |
 | `doubleTapIntervalMs` | `180` | Maximum gap (ms) between two short presses to count as a double tap; only affects buttons with a `doubleTapAction` |
+| `chordSimultaneousWindowMs` | `60` | Simultaneous press window (ms) for chord (combo button) detection (range 0–5000) |
 | `rotationSensitivity` | `1.0` | Rotation sensitivity; a **negative** value reverses the rotation direction |
 | `longLeftSwipeDurationMs` | `270` | Hold time (ms) of a left roll whose action is Back before releasing it opens Notification Center instead of going Back (range 200–1500) |
 | `threeFingerDragHoldSeconds` | `0.8` | Seconds Button 3 must be held with the ball still for the ring to fill and enter drag mode (range 0.3–3.0) |
@@ -137,13 +140,15 @@ Created on first launch. Save the file and it **reloads automatically**, or clic
 | `scrollTriggerTicks` | `3` | Twist amount that triggers one zoom step in shortcut mode |
 | `lockCursorDuringGesture` | `true` | Keep the pointer still during gestures |
 | `naturalSwipeDirection` | `true` | Set to `false` if swipe directions are reversed |
+| `excludedBundleIds` | `[]` | App bundle IDs where gesture interception pauses automatically |
+| `appProfiles` | `[]` | Per-app button binding overrides keyed by bundle ID |
 | `language` | `system` | Interface language: `system` (follow macOS), `zh` or `en` |
 
-Most of these can be changed in the **Key Binding & Settings…** window without editing the file. Changes made in that window take effect only after you click **Save**; closing the window without saving discards them.
+Most of these can be changed in the **Key Binding & Settings…** window without editing the file. Changes made in that window take effect only after you click **Save** at the bottom right; closing the window without saving discards them.
 
-Per button: `shortPressAction`, `doubleTapAction`, `dragUp` / `dragDown` / `dragLeft` / `dragRight` (hold + roll), `holdScrollUp` / `holdScrollDown` (hold + twist).
+Per button: `shortPressAction`, `doubleTapAction`, `dragUp` / `dragDown` / `dragLeft` / `dragRight` / `dragUpLeft` / `dragUpRight` / `dragDownLeft` / `dragDownRight` (hold + roll), `holdScrollUp` / `holdScrollDown` (hold + twist), optional `chordButtons` (combo buttons) and `customShortcuts`.
 
-Available actions: `none`, `passthrough`, `left_click`, `right_click`, `middle_click`, `spaces_left`, `spaces_right`, `mission_control`, `app_expose`, `show_desktop`, `launchpad`, `notification_center`, `back`, `forward`, `zoom_in`, `zoom_out`, `smart_zoom`, `rotate`, `look_up`.
+Available actions: `none`, `passthrough`, `left_click`, `right_click`, `middle_click`, `spaces_left`, `spaces_right`, `mission_control`, `app_expose`, `show_desktop`, `launchpad`, `notification_center`, `back`, `forward`, `zoom_in`, `zoom_out`, `smart_zoom`, `rotate`, `look_up`, `custom_shortcut`.
 
 ## 🔧 How it works
 

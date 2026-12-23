@@ -7,6 +7,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let menu = NSMenu()
 
     private let toggleItem = NSMenuItem(title: "启用手势", action: nil, keyEquivalent: "")
+    private let excludeAppItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private var currentExternalBundleId: String?
     private var presetItems: [PresetID: NSMenuItem] = [:]
     private var engineItems: [GestureEngineMode: NSMenuItem] = [:]
     private let permissionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -15,10 +17,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let engineRoot = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let bindingsItem = NSMenuItem(title: "", action: nil, keyEquivalent: ",")
     private let inspectorItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let configItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let reloadItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let languageRoot = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private var languageItems: [AppLanguage: NSMenuItem] = [:]
+    private let checkUpdateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let quitItem = NSMenuItem(title: "", action: nil, keyEquivalent: "q")
 
     private var gesturesEnabled = true
@@ -29,17 +31,31 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             self?.gesturesEnabled = on
             self?.refresh()
         }
+        EventInterceptor.shared.onFrontmostAppChanged = { [weak self] in
+            self?.refresh()
+        }
         if let button = statusItem.button {
             button.image = NSImage(systemSymbolName: "circle.circle", accessibilityDescription: "TrackballPad")
             if button.image == nil { button.title = "TP" }
         }
         menu.delegate = self
 
+        permissionItem.target = self
+        permissionItem.action = #selector(openAccessibilitySettings)
+        menu.addItem(permissionItem)
+        menu.addItem(.separator())
+
         toggleItem.target = self
         toggleItem.action = #selector(toggleEnabled)
         toggleItem.keyEquivalent = "="
         toggleItem.keyEquivalentModifierMask = [.command, .control]
         menu.addItem(toggleItem)
+
+        excludeAppItem.target = self
+        excludeAppItem.action = #selector(toggleExcludeCurrentApp)
+        excludeAppItem.keyEquivalent = "\u{08}"
+        excludeAppItem.keyEquivalentModifierMask = [.command, .control]
+        menu.addItem(excludeAppItem)
         menu.addItem(.separator())
 
         let presetMenu = NSMenu()
@@ -76,7 +92,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         bindingsItem.action = #selector(openKeyBindings)
         bindingsItem.target = self
         menu.addItem(bindingsItem)
-        for (item, sel) in [(inspectorItem, #selector(openInspector)), (configItem, #selector(openConfig)), (reloadItem, #selector(reloadConfig))] {
+        for (item, sel) in [(inspectorItem, #selector(openInspector)), (reloadItem, #selector(reloadConfig))] {
             item.action = sel
             item.target = self
             menu.addItem(item)
@@ -96,11 +112,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(languageRoot)
 
         menu.addItem(.separator())
-        permissionItem.target = self
-        permissionItem.action = #selector(openAccessibilitySettings)
-        menu.addItem(permissionItem)
-
-        menu.addItem(.separator())
+        checkUpdateItem.target = self
+        checkUpdateItem.action = #selector(checkForUpdates)
+        menu.addItem(checkUpdateItem)
         quitItem.action = #selector(quit)
         quitItem.target = self
         menu.addItem(quitItem)
@@ -115,6 +129,20 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     func refresh() {
         let c = ConfigManager.shared.config
         toggleItem.title = gesturesEnabled ? L("暂停手势", "Pause Gestures") : L("启用手势", "Enable Gestures")
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        if let bundleId = frontApp?.bundleIdentifier, !bundleId.isEmpty, bundleId != Bundle.main.bundleIdentifier {
+            currentExternalBundleId = bundleId
+            let name = frontApp?.localizedName ?? bundleId
+            let excluded = c.isAppExcluded(bundleId)
+            excludeAppItem.isHidden = false
+            excludeAppItem.state = excluded ? .on : .off
+            excludeAppItem.title = excluded
+                ? L("已排除当前应用：\(name)", "Excluded Current App: \(name)")
+                : L("排除当前应用：\(name)", "Exclude Current App: \(name)")
+        } else {
+            currentExternalBundleId = nil
+            excludeAppItem.isHidden = true
+        }
         presetRoot.title = L("预设方案", "Presets")
         for (p, item) in presetItems { item.title = p.displayName }
         presetInfoItem.title = L("查看当前方案说明", "Show Current Preset Details")
@@ -122,11 +150,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         for (m, item) in engineItems { item.title = m.displayName }
         bindingsItem.title = L("按键绑定与设置…", "Key Binding & Settings…")
         inspectorItem.title = L("打开「按键编号侦测」窗口", "Open Button Number Inspector")
-        configItem.title = L("打开配置文件 (config.json)", "Open Config File (config.json)")
         reloadItem.title = L("重新加载配置", "Reload Config")
         languageRoot.title = L("语言", "Language")
         languageItems[.system]?.title = L("跟随系统", "Follow System")
         for (lang, item) in languageItems { item.state = (lang == c.language) ? .on : .off }
+        let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
+        let verSuffix = appVersion.isEmpty ? "" : " (v\(appVersion))"
+        checkUpdateItem.title = L("检查更新…\(verSuffix)", "Check for Updates…\(verSuffix)")
         quitItem.title = L("退出 TrackballPad", "Quit TrackballPad")
         toggleItem.state = gesturesEnabled ? .on : .off
         for (p, item) in presetItems { item.state = (p == c.activePreset) ? .on : .off }
@@ -140,7 +170,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         } else {
             permissionItem.title = L("辅助功能权限：未授权 — 点此打开系统设置", "Accessibility: Not Granted — Click to Open System Settings")
         }
-        statusItem.button?.appearsDisabled = !gesturesEnabled
+        statusItem.button?.appearsDisabled = !gesturesEnabled || EventInterceptor.shared.isCurrentAppExcluded
     }
 
     // MARK: 动作
@@ -148,6 +178,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     @objc private func toggleEnabled() {
         // 与快捷键 ⌃⌘= 走同一条路径，保证菜单勾选和状态栏图标同步
         EventInterceptor.shared.toggleEnabled()
+    }
+
+    @objc private func toggleExcludeCurrentApp() {
+        guard let bundleId = currentExternalBundleId else { return }
+        ConfigManager.shared.toggleExcluded(bundleId)
+        refresh()
     }
 
     @objc private func selectPreset(_ sender: NSMenuItem) {
@@ -185,7 +221,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func openKeyBindings() { KeyBindingWindow.shared.show() }
     @objc private func openInspector() { ButtonInspectorWindow.shared.show() }
-    @objc private func openConfig() { ConfigManager.shared.openInEditor() }
     @objc private func reloadConfig() { ConfigManager.shared.reload(); refresh() }
 
     @objc private func openAccessibilitySettings() {
@@ -196,5 +231,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         refresh()
     }
 
+    @objc private func checkForUpdates() { UpdateManager.shared.checkForUpdatesManually() }
     @objc private func quit() { NSApp.terminate(nil) }
 }

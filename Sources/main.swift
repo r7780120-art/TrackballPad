@@ -6,9 +6,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var retryTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        UpdateManager.shared.cleanupLeftovers()
         ConfigManager.shared.load()
         ConfigManager.shared.beginWatching()
+        EventInterceptor.shared.refreshExclusionState()
         ConfigManager.shared.onChange = { [weak self] _ in
+            EventInterceptor.shared.refreshExclusionState()
             self?.menuBar.refresh()
             KeyBindingWindow.shared.configDidChange()
             ButtonInspectorWindow.shared.configDidChange()
